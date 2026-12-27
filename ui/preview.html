@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'">
+  <title>插件管理 · 离线预览</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --color-token-main-surface-primary: light-dark(#fff,#202020);
+      --color-token-bg-primary: light-dark(#f8f8f8,#181818);
+      --color-token-text-primary: light-dark(#202020,#f1f1f1);
+      --color-token-text-secondary: light-dark(#696969,#ababab);
+      --color-token-border-light: light-dark(#e5e5e5,#3a3a3a);
+      --codex-theme-accent-text: light-dark(#175fa9,#a2ceff);
+      --codex-theme-accent-color: light-dark(#176be2,#77aaef);
+      --color-text-success: light-dark(#15734c,#70deaf);
+      --color-text-danger: light-dark(#a23826,#fdb59b);
+      --switch-thumb-color: white;
+      --padding-panel: clamp(16px,3vw,40px);
+      font:14px/1.5 system-ui,"Segoe UI","Microsoft YaHei",sans-serif;
+      color:var(--color-token-text-primary);
+      background:var(--color-token-main-surface-primary);
+    }
+    * { box-sizing:border-box }
+    body { margin:0; display:grid; grid-template-rows:auto 1fr; height:100dvh }
+    .bar, .bar div, nav button { display:flex; align-items:center; gap:10px }
+    .bar { justify-content:space-between; padding:14px 22px; border-bottom:1px solid var(--color-token-border-light) }
+    .bar strong { color:var(--codex-theme-accent-text); font-size:13px; white-space:nowrap }
+    .bar strong::before { display:inline-block; content:""; background:currentColor;
+      width:7px; height:7px; border-radius:50%; margin:0 8px 2px 0 }
+    small { color:var(--color-token-text-secondary); font-size:13px }
+    button, select { font:inherit; color:inherit; border:1px solid var(--color-token-border-light);
+      border-radius:9px; background:transparent; padding:7px 12px; cursor:pointer }
+    .bar button, select { font-size:13px }
+    button:hover, select:hover { background:color-mix(in srgb,currentColor 5%,transparent) }
+    .bar button { color:var(--color-token-main-surface-primary); background:var(--color-token-text-primary) }
+    .bar button:hover { opacity:.87 }
+    .shell { display:grid; grid-template-columns:clamp(188px,22vw,268px) 1fr; min-height:0 }
+    nav { background:var(--color-token-bg-primary); padding:28px 14px }
+    h1 { font-size:21px; margin:0; font-weight:600 }
+    nav h1 { padding-left:10px; font-size:18px }
+    nav h2 { font-size:12px; margin:28px 10px 8px; color:var(--color-token-text-secondary); font-weight:500 }
+    nav button { width:100%; border:0; height:32px; gap:9px; padding:0 10px; margin:1px 0 }
+    nav:not(:has([data-mod-settings-link][aria-current])) #general { background:color-mix(in srgb,currentColor 10%,transparent) }
+    [data-settings-panel] { min-width:0; min-height:0; display:flex; flex-direction:column; overflow:hidden }
+    .settings-dialog-content { display:flex; flex-direction:column; min-height:0; height:100%; overflow:auto;
+      background:var(--color-token-main-surface-primary) }
+    .general { margin:auto; width:min(100%,760px); padding:30px clamp(16px,5vw,40px) }
+    .general p { max-width:36em; line-height:1.8; color:var(--color-token-text-secondary) }
+    dialog { width:min(460px,92vw); border-radius:15px; padding:22px; border:1px solid var(--color-token-border-light);
+      background:var(--color-token-main-surface-primary); color:inherit }
+    dialog::backdrop { background:rgba(0,0,0,.38) }
+    li { margin:8px 0; overflow-wrap:anywhere }
+    @media (max-width:790px) {
+      .bar { flex-wrap:wrap; padding:12px 16px }
+      .bar div { flex-wrap:wrap; gap:8px }
+      .shell { grid-template-columns:1fr; grid-template-rows:auto 1fr }
+      nav { padding:8px 16px; display:flex; align-items:center; gap:6px; overflow:auto }
+      nav h1 { font-size:14px; padding:0 8px 0 0 }
+      nav h2 { display:none }
+      nav button, nav [data-mod-settings-link] { width:auto; white-space:nowrap }
+    }
+  </style>
+</head>
+<body>
+  <header class="bar">
+    <div>
+      <strong>离线预览</strong>
+      <small role="status" id="message">只使用模拟数据，不会运行程序。刷新即可重置。</small>
+    </div>
+    <div>
+      <select aria-label="预览配色" id="scheme">
+        <option value="light dark">跟随系统</option>
+        <option value="light">浅色</option>
+        <option value="dark">深色</option>
+      </select>
+      <button id="restart" type="button">模拟退出并重开</button>
+    </div>
+  </header>
+  <div class="shell">
+    <nav aria-label="设置">
+      <h1>设置</h1>
+      <h2>应用</h2>
+      <button id="general" data-settings-panel-slug="general-settings" type="button">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
+          <path d="M4 7h3m6 0h7M4 17h7m6 0h3"/><circle cx="10" cy="7" r="3"/><circle cx="14" cy="17" r="3"/>
+        </svg>常规
+      </button>
+    </nav>
+    <div data-settings-panel="general-settings">
+      <div class="settings-dialog-content">
+      <div class="general">
+        <h1>常规</h1>
+        <p>这是离线演示中的原生设置占位页。选择「插件管理」或按 Ctrl + Alt + M 返回。</p>
+        <p>试着切换一个插件，再点「模拟退出并重开」。重新打开后，「当前状态」会反映刚才保存的选择。</p>
+      </div>
+      </div>
+    </div>
+  </div>
+  <dialog id="folder" aria-label="模拟插件目录">
+    <h1>模拟插件目录</h1>
+    <p>这里仅展示示例文件，未读取电脑上的目录。</p>
+    <ul></ul>
+    <form method="dialog"><button>关闭</button></form>
+  </dialog>
+  <script src="./settings.js"></script>
+  <script>
+    const mods = [
+      {id:"closure", folderName:"可露希尔", entry:"closure.exe", ready:true, enabled:false, running:false},
+      {id:"usage", folderName:"Codex 详细用量", entry:"scripts/injector.mjs", ready:true, enabled:true, running:true},
+      {id:"timer", folderName:"专注计时器", entry:"FocusTimer.exe", ready:true, enabled:false, running:false, isNew:true}
+    ];
+    const state = () => ({root:"D:\\Mods（模拟目录）", mods:mods.map(m => ({
+      ...m, name:m.customName || m.folderName,
+      state:m.running ? "running" : m.enabled ? "pending" : "disabled",
+      statusText:m.running ? "运行中" : m.enabled ? "待下次启动" : "已禁用"
+    }))});
+    const api = {
+      list:async () => state(),
+      async rename(id, name) {
+        mods.find(m => m.id === id).customName = name || null;
+        return state();
+      },
+      async toggle(id, enabled) {
+        const mod = mods.find(m => m.id === id);
+        if (enabled && mod.isNew &&
+            !window.confirm("离线预览\n模拟允许下次启动 " + mod.entry + "？此处不会实际运行程序。")) return state();
+        mod.enabled = enabled;
+        mod.isNew = false;
+        document.getElementById("message").textContent = "模拟设置已保存。点「模拟退出并重开」查看变化。";
+        return state();
+      },
+      async openFolder() {
+        const dialog = document.getElementById("folder");
+        dialog.querySelector("ul").replaceChildren(...mods.map(m => {
+          const row = document.createElement("li");
+          row.textContent = m.folderName + "\\" + m.entry;
+          return row;
+        }));
+        dialog.showModal();
+      }
+    };
+    function openSettings() {
+      installMods(api);
+      document.querySelector("[data-mod-settings-link]").click();
+    }
+    document.getElementById("scheme").onchange = e => document.documentElement.style.colorScheme = e.target.value;
+    document.getElementById("restart").onclick = () => {
+      for (const m of mods) m.running = m.enabled;
+      openSettings();
+      document.getElementById("message").textContent = "已模拟重开，目前有 " + mods.filter(m => m.running).length + " 个插件运行。";
+    };
+    openSettings();
+  </script>
+</body>
+</html>

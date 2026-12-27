@@ -1,0 +1,16 @@
+node_modules/
+Mods/
+state/
+*.log
+.build/
+*.exe
+*.lnk
+coverage/
+dist/
+README.local.md
+ui/installed-panel.png
+*.sqlite*
+.env
+.env.*
+*.local.json
+*.zip

@@ -1,0 +1,55 @@
+'use strict'
+const fs=require('node:fs')
+const os=require('node:os')
+const path=require('node:path')
+const {execFileSync}=require('node:child_process')
+const {test}=require('node:test')
+const assert=require('node:assert/strict')
+const {paths}=require('../lib/host.cjs')
+const {save,key}=require('../lib/catalog.cjs')
+
+function sandbox(t) {
+  const user=fs.mkdtempSync(path.join(os.tmpdir(),'codex-mod-upgrade-'))
+  t.after(()=>fs.rmSync(user,{force:true,recursive:true}))
+  const p=paths(path.join(user,'Codex'))
+  for (const d of [p.root,p.state,...['adapters','windows','ui','lib'].map(s=>path.join(p.home,s))])
+    fs.mkdirSync(d,{recursive:true})
+  const mod=path.join(p.root,'样例')
+  fs.mkdirSync(mod)
+  fs.writeFileSync(path.join(mod,'test.exe'),'dummy')
+  const id=key(mod)
+  save(p.config,{version:1,mods:{[id]:{enabled:false,customName:'我的插件'}}})
+  save(p.lock,{manager:process.pid,desktop:process.pid,verified:true,connected:true,mods:{[id]:{running:false,error:'旧文案超时'}}})
+  const exe=path.join(p.home,'CodexMods.exe')
+  const cli=path.join(p.home,'manager.cjs')
+  fs.writeFileSync(exe,'inert')
+  fs.writeFileSync(cli,'// previous CLI')
+  const invoke=(file,cmd)=>execFileSync(process.execPath,[file,cmd],{windowsHide:true,stdio:'pipe',
+    encoding:'utf8',timeout:30000,env:{...process.env,LOCALAPPDATA:user}})
+  return {...p,exe,cli,update:()=>invoke(path.join(__dirname,'../install.cjs'),'--update'),
+    list:()=>JSON.parse(invoke(cli,'list'))}
+}
+test('升级脚本不改动正在运行的会话、快捷入口、开关、别名和插件文件', {skip:process.platform!=='win32'}, t=>{
+  const p=sandbox(t)
+  const protectedFiles=[p.config,p.lock,p.exe,path.join(p.root,'样例/test.exe')]
+  const before=protectedFiles.map(f=>fs.readFileSync(f))
+  p.update()
+  const result=p.list()
+  assert.equal(result.mods[0].name,'我的插件')
+  assert.equal(result.mods[0].statusText,'加载超时')
+  assert.equal(result.managed,true)
+  const backups=path.join(p.home,'backup')
+  const [dir]=fs.readdirSync(backups)
+  assert.equal(fs.readFileSync(path.join(backups,dir,'manager.cjs'),'utf8'),'// previous CLI')
+  assert.match(p.update(),/更新 0 项/)
+  assert.deepEqual(protectedFiles.map(f=>fs.readFileSync(f)),before)
+})
+test('升级后无法读取列表时自动恢复原脚本', {skip:process.platform!=='win32'}, t=>{
+  const p=sandbox(t)
+  fs.writeFileSync(p.lock,'unchanged')
+  save(p.config,{version:1,mods:null})
+  assert.throws(p.update)
+  assert.equal(fs.readFileSync(p.cli,'utf8'),'// previous CLI')
+  assert.equal(fs.readFileSync(p.lock,'utf8'),'unchanged')
+  assert.deepEqual(fs.readdirSync(path.join(p.home,'lib')),[])
+})
