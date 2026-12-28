@@ -12,7 +12,10 @@ $files = @(
     'adapters/closure.cjs', 'adapters/usage.cjs',
     'windows/desktop.ps1', 'windows/Panel.ps1', 'windows/shortcuts.ps1', 'windows/Start.cs',
     'ui/settings.js', 'ui/preview.png', 'windows/InstallOptions.ps1',
-    'skills/codex-mod-installer/SKILL.md', 'skills/codex-mod-installer/agents/openai.yaml'
+    'skills/codex-plugin-setup/SKILL.md', 'skills/codex-plugin-setup/agents/openai.yaml',
+    'skills/codex-plugin-setup/references/managed.md', 'skills/codex-plugin-setup/references/adapters.md',
+    'skills/codex-plugin-setup/references/native.md', 'skills/codex-plugin-setup/scripts/plugin.cjs',
+    'skills/codex-plugin-setup/scripts/detect.cjs', 'skills/codex-plugin-setup/scripts/configure.cjs'
 )
 $usage = @(
     'LICENSE','NOTICE.md','VERSION',
@@ -47,7 +50,7 @@ function Write-ReleaseZip($base, $files, $prefixToDrop = '') {
                         $bytes = $utf8.GetBytes($content)
                     }
                     $relative = $name.Substring($prefixToDrop.Length)
-                    $folder = if ($prefixToDrop) { 'codex-mod-installer' } else { $base }
+                    $folder = if ($prefixToDrop) { 'codex-plugin-setup' } else { $base }
                     $entry = $zip.CreateEntry("$folder/$relative", [IO.Compression.CompressionLevel]::Optimal)
                     $entry.LastWriteTime = [DateTimeOffset]::new(2000,1,1,0,0,0,[TimeSpan]::Zero)
                     $out = $entry.Open()
@@ -67,6 +70,8 @@ function Write-ReleaseZip($base, $files, $prefixToDrop = '') {
     Write-Output "$zipPath ($($files.Count) files)"
     Write-Output "SHA256  $hash"
 }
+$prefix = 'skills/codex-plugin-setup/'
+$skill = Get-Content -LiteralPath (Join-Path $root ($prefix + 'SKILL.md')) -Encoding UTF8 -Raw
+if ($skill -cnotmatch '(?m)^name: codex-plugin-setup\r?$') { throw 'Invalid skill name.' }
 Write-ReleaseZip $base $files
-$prefix = 'skills/codex-mod-installer/'
-Write-ReleaseZip "codex-mod-installer-v$version" @($files | Where-Object { $_.StartsWith($prefix) }) $prefix
+Write-ReleaseZip "codex-plugin-setup-v$version" @($files | Where-Object { $_.StartsWith($prefix) }) $prefix

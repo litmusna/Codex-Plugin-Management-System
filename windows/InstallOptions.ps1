@@ -6,7 +6,7 @@ Add-Type -AssemblyName System.Drawing
 [Windows.Forms.Application]::EnableVisualStyles()
 $form = New-Object Windows.Forms.Form
 try {
-    $form.Text = '安装 Codex 插件管理系统 1.0.1'
+    $form.Text = '安装 Codex 插件管理系统 1.0.2'
     $form.Font = New-Object Drawing.Font('Microsoft YaHei UI', 10)
     $form.StartPosition = 'CenterScreen'
     $form.FormBorderStyle = 'FixedDialog'

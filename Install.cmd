@@ -1,7 +1,7 @@
 @echo off
 setlocal
 set "NoDefaultCurrentDirectoryInExePath=1"
-echo Codex Plugin Management System 1.0.1
+echo Codex Plugin Management System 1.0.2
 echo.
 echo Close ChatGPT, including its system tray icon, before installing.
 echo This installer creates shortcuts for the current Windows user.

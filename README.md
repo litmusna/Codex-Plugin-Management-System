@@ -2,9 +2,9 @@
 
 Start and stop local Windows programs from the Codex settings page. Launch Codex through the manager once, then switch individual mods on or off without restarting the desktop app. The manager saves your choices and shows which mods are running.
 
-**[Download v1.0.1 for Windows 11 x64][download]** · [Release notes and SHA-256 checksum][release] · [中文使用说明](./README.zh-CN.md)
+**[Download v1.0.2 for Windows 11 x64][download]** · [Release notes and SHA-256 checksum][release] · [中文使用说明](./README.zh-CN.md)
 
-## Install or upgrade from 0.4.0
+## Install or upgrade
 
 You need Windows 11 x64, the [ChatGPT desktop app with Codex](https://chatgpt.com/download/) signed in, and [Node.js 22 or later](https://nodejs.org/en/download). Setup uses Windows PowerShell 5.1 and the 64-bit .NET Framework compiler on your PC. You don't need to install npm packages.
 
@@ -52,9 +52,9 @@ EXE and JAR mods run as separate programs. Embedded features require a compatibl
 
 ## Configure mods with Codex
 
-Copy the entire [`skills/codex-mod-installer`](skills/codex-mod-installer/SKILL.md) folder from the ZIP to `%USERPROFILE%\.codex\skills\`. If you set `CODEX_HOME`, use its `skills` directory. The [standalone Skill repository](https://github.com/litmusna/codex-mod-installer) also provides a download. Try this request in a new session.
+Copy the entire [`skills/codex-plugin-setup`](skills/codex-plugin-setup/SKILL.md) folder from the manager ZIP or extract the [standalone Skill ZIP](https://github.com/litmusna/codex-mod-installer/releases/download/v1.0.2/codex-plugin-setup-v1.0.2.zip) into `%USERPROFILE%\.codex\skills\`. If you set `CODEX_HOME`, use its `skills` directory. If you used `codex-mod-installer` before, move that folder outside the skills directory to avoid duplicate prompts. Try this request in a new session.
 
-> Use $codex-mod-installer to inspect this package. Set bin/Helper.exe as the entry with --compact and leave it disabled.
+> Use $codex-plugin-setup to inspect this package. Set bin/Helper.exe as the entry with --compact and leave it disabled.
 
 ## Location and recovery
 
@@ -74,6 +74,6 @@ This independent project verifies the current user's registered `OpenAI.Codex` d
 
 On Windows, run `npm ci` and `npm test`. Run `npm run test:browser` for the offline UI (Chrome or Edge required) and `npm run test:apps` for sample programs (JDK required). Run `npm run package:windows` to build the manager and Skill ZIPs, then `npm run test:package` to verify installation in isolation.
 
-[download]: https://github.com/litmusna/Codex-Plugin-Management-System/releases/download/v1.0.1/Codex-Plugin-Management-System-v1.0.1-win-x64.zip
-[release]: https://github.com/litmusna/Codex-Plugin-Management-System/releases/tag/v1.0.1
+[download]: https://github.com/litmusna/Codex-Plugin-Management-System/releases/download/v1.0.2/Codex-Plugin-Management-System-v1.0.2-win-x64.zip
+[release]: https://github.com/litmusna/Codex-Plugin-Management-System/releases/tag/v1.0.2
 [monitor]: https://github.com/JiaYang-BUAA/Codex-Desktop-Usage-Monitor-Windows/tree/v3.3.8

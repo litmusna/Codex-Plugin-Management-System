@@ -1,0 +1,7 @@
+interface:
+  display_name: "Codex 插件安装与配置"
+  short_description: "按本机插件管理器的规则安装、迁移和验证 Codex 扩展"
+  brand_color: "#166252"
+  default_prompt: "使用 $codex-plugin-setup 安装并配置我提供的 Codex 扩展。先查重并选择合适的宿主，优先用本机管理器接管可独立运行的插件，保留已有设置，完成后验证实际效果。"
+policy:
+  allow_implicit_invocation: true

@@ -2,9 +2,9 @@
 
 在 Windows 11 的 Codex 设置页里启停本地插件。通过管理器启动后，可以一边使用 Codex，一边打开或关闭某个插件，无需重启客户端。管理器会保存开关，并显示插件当前是否正在运行。
 
-**[下载 1.0.1 Windows x64 安装包][download]** · [版本说明与 SHA-256 校验值][release] · [English](./README.md)
+**[下载 1.0.2 Windows x64 安装包][download]** · [版本说明与 SHA-256 校验值][release] · [English](./README.md)
 
-## 安装或从 0.4.0 升级
+## 安装或升级
 
 准备 Windows 11 x64、已登录的[带 Codex 的 ChatGPT 桌面版](https://chatgpt.com/download/)和 [Node.js 22 或更高版本](https://nodejs.org/zh-cn/download)。安装器使用系统的 Windows PowerShell 5.1 和 64 位 .NET Framework 编译器，无需安装 npm 依赖。
 
@@ -52,9 +52,9 @@ EXE 和 JAR 作为独立程序运行。嵌入桌面界面需要专用适配器�
 
 ## 让 Codex 帮忙配置
 
-将安装包里的 [`skills/codex-mod-installer`](skills/codex-mod-installer/SKILL.md) 整个文件夹复制到 `%USERPROFILE%\.codex\skills\`。若自定义了 `CODEX_HOME`，请放进该目录下的 `skills`。也可从[独立 Skill 仓库](https://github.com/litmusna/codex-mod-installer)下载。新建会话后试试这条指令。
+将安装包里的 [`skills/codex-plugin-setup`](skills/codex-plugin-setup/SKILL.md) 整个文件夹复制到 `%USERPROFILE%\.codex\skills\`，或将[独立 Skill 压缩包](https://github.com/litmusna/codex-mod-installer/releases/download/v1.0.2/codex-plugin-setup-v1.0.2.zip)解压到同一位置。若自定义了 `CODEX_HOME`，请放进该目录下的 `skills`。如果之前装过 `codex-mod-installer`，可将旧目录移到技能目录外备份，避免两个 Skill 重复响应。新建会话后试试这条指令。
 
-> 使用 $codex-mod-installer 检查这个插件包，把 bin/Helper.exe 作为入口，参数为 --compact，导入后保持关闭。
+> 使用 $codex-plugin-setup 检查这个插件包，把 bin/Helper.exe 作为入口，参数为 --compact，导入后保持关闭。
 
 ## 安装位置与恢复
 
@@ -74,6 +74,6 @@ EXE 和 JAR 作为独立程序运行。嵌入桌面界面需要专用适配器�
 
 在 Windows 上运行 `npm ci` 和 `npm test`。用 `npm run test:browser` 检查离线界面（需 Chrome 或 Edge），用 `npm run test:apps` 检查示例程序（需 JDK）。运行 `npm run package:windows` 生成管理器和 Skill 两个 ZIP，再运行 `npm run test:package` 验证隔离安装。
 
-[download]: https://github.com/litmusna/Codex-Plugin-Management-System/releases/download/v1.0.1/Codex-Plugin-Management-System-v1.0.1-win-x64.zip
-[release]: https://github.com/litmusna/Codex-Plugin-Management-System/releases/tag/v1.0.1
+[download]: https://github.com/litmusna/Codex-Plugin-Management-System/releases/download/v1.0.2/Codex-Plugin-Management-System-v1.0.2-win-x64.zip
+[release]: https://github.com/litmusna/Codex-Plugin-Management-System/releases/tag/v1.0.2
 [monitor]: https://github.com/JiaYang-BUAA/Codex-Desktop-Usage-Monitor-Windows/tree/v3.3.8
