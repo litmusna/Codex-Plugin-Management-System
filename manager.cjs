@@ -1,6 +1,6 @@
 'use strict'
 const fs=require('node:fs')
-const {run,windows,paths,makeCatalog,status,panel,record,desktopHistory}=require('./lib/host.cjs')
+const {run,windows,paths,makeCatalog,status,panel,record,desktopHistory,requestToggle}=require('./lib/host.cjs')
 const {read,scan}=require('./lib/catalog.cjs')
 async function main() {
   if(process.platform!=='win32' || Number(process.versions.node.split('.')[0])<22) throw Error('需要 Windows 和 Node.js 22 以上版本')
@@ -11,7 +11,7 @@ async function main() {
     const cat=makeCatalog(p)
     if(cmd==='toggle') {
       if(process.argv.length!==5 || !/^[a-z0-9-]+$/i.test(id) || !['on','off'].includes(choice))throw Error('开关参数错误')
-      await cat.toggle(id,choice==='on')
+      await requestToggle(p,cat,id,choice==='on')
     }
     if(cmd==='rename') {
       if(process.argv.length!==5 || !/^[a-z0-9-]+$/i.test(id) || !choice.startsWith('b64:') || choice.length>512)

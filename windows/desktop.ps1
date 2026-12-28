@@ -1,12 +1,13 @@
-﻿param([ValidateSet('Inspect','Launch','Verify','VerifyDesktop','Focus','Confirm','Notice','CloseExternal')][string]$Mode='Inspect')
+﻿param([ValidateSet('Inspect','Launch','Verify','VerifyDesktop','Focus','Confirm','ConfirmStop','Notice','CloseExternal')][string]$Mode='Inspect')
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = New-Object Text.UTF8Encoding($false)
 function Reply($o) { [Console]::WriteLine((ConvertTo-Json -InputObject $o -Compress -Depth 5)) }
-if ($Mode -eq 'Confirm' -or $Mode -eq 'Notice') {
+if ($Mode -in 'Confirm','ConfirmStop','Notice') {
   Add-Type -AssemblyName System.Windows.Forms
   $message = $env:CODEX_MOD_TEXT
-  if ($Mode -eq 'Confirm') {
-    $yes=[System.Windows.Forms.MessageBox]::Show($message,'Codex · 确认启用外部程序','YesNo','Warning','Button2')
+  if ($Mode -ne 'Notice') {
+    $title = if ($Mode -eq 'ConfirmStop') { 'Codex · 确认强制停止' } else { 'Codex · 确认启用外部程序' }
+    $yes=[System.Windows.Forms.MessageBox]::Show($message,$title,'YesNo','Warning','Button2')
     Reply ($yes -eq 'Yes')
   } else { [void][System.Windows.Forms.MessageBox]::Show($message,'Codex · 插件管理','OK','Information'); Reply $true }
   exit 0

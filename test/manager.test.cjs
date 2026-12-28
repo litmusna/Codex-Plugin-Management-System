@@ -130,7 +130,7 @@ test('不能从外部链接加载程序，畸形配置不阻断其他模组',t=>
   const rows=p.cat.snapshot()
   assert.deepEqual(rows.filter(x=>x.ready).map(x=>x.name),['good'])
 })
-test('内置两项，四种开关组合，运行中开关不改变本轮，退出先清理后重新加载',async t=>{
+test('两项四种开关组合，已取得的冷启动快照不受单独配置写入影响，退出先清理后重新加载',async t=>{
   const p=fixture(t)
   file(p.root,'A/closure.exe');file(p.root,'B/scripts/injector.mjs')
   const config=read(p.config)
@@ -230,6 +230,96 @@ test('多个插件独立并发等待，迟到的服务被回收且不能覆盖�
   await stop()
   assert.deepEqual(events,['MOD_TIMEOUT','late stop','fast stop'])
 })
+async function simulatedSession(t,{kind='usage',verify=async()=>{},delays=[0,0],reload}={}) {
+  const row={id:'local',kind,ready:true,enabled:true,digest:'approved',name:'测试'}
+  const live=new Map(), exits=[], stops=[], checks=[]
+  let current={...row}
+  const signal=new AbortController()
+  const stop=await startAll({snapshot:[row],session:{},live,signal:signal.signal,log:()=>{},
+    verify:async()=>{checks.push(1);await verify(checks.length)},
+    recheck:()=>current,reconnectDelays:delays,adapters:{[kind]:async options=>{
+      const id=exits.length
+      if (id && reload) return reload(options)
+      return {stop:()=>stops.push(id),onExit:cb=>exits.push(cb)}
+    }}})
+  t.after(stop)
+  return {exits,stops,checks,stop,abort:()=>signal.abort(),edit:fields=>Object.assign(current,fields),
+    status:()=>describe(current,live.get(row.id)),
+    async settle(){
+      for (let i=0;i<100 && live.get(row.id).state==='loading';i++) await new Promise(ok=>setTimeout(ok,5))
+      return live.get(row.id).state
+    }}
+}
+test('断线后只重新连接原桌面，重检成功才重新加载，最多恢复两次且忽略旧回调',async t=>{
+  const s=await simulatedSession(t,{verify:async n=>{if(n===1)throw Error('busy')}})
+  s.exits[0](0,null,'endpoint')
+  assert.equal(s.status().statusText,'重新连接中')
+  assert.equal(s.status().running,false)
+  assert.equal(await s.settle(),'running')
+  assert.equal(s.checks.length,2)
+  s.exits[0](0,null,'endpoint')
+  assert.equal(s.status().running,true)
+  s.exits[1](0,null,'endpoint')
+  assert.equal(await s.settle(),'running')
+  s.exits[2](0,null,'endpoint')
+  assert.equal(await s.settle(),'exited')
+  assert.match(s.status().error,/桌面连接中断/)
+  assert.equal(s.exits.length,3)
+  await s.stop()
+  assert.deepEqual(s.stops,[0,1,2])
+})
+test('普通退出、崩溃、外部程序和会话标记丢失均不触发重启',async t=>{
+  for (const [kind,code,reason] of [['usage',0],['usage',1,'endpoint'],['usage',0,'lease'],
+      ['closure',1],['exe',0,'endpoint'],['jar',0,'endpoint']]) {
+    const s=await simulatedSession(t,{kind})
+    s.exits[0](code,null,reason)
+    assert.equal(s.status().state,'exited')
+    assert.equal(s.checks.length,0)
+    assert.equal(s.exits.length,1)
+    if(reason==='lease')assert.match(s.status().error,/会话标记丢失/)
+  }
+})
+test('重连时若握手前再次明确断线，也受同一次会话两次恢复的限制',async t=>{
+  let count=0
+  const s=await simulatedSession(t,{reload:async()=>{
+    count++
+    throw Object.assign(Error('不应显示内部文案'),{code:'MOD_EXITED',reason:'endpoint',exitCode:0})
+  }})
+  s.exits[0](0,null,'endpoint')
+  assert.equal(await s.settle(),'exited')
+  assert.equal(s.checks.length,2)
+  assert.equal(count,2)
+  assert.match(s.status().error,/桌面连接中断/)
+})
+test('连接恢复前已禁用、文件被替换或桌面身份不能确认均不启动',async t=>{
+  for(const [changes,code,count,status] of [[{enabled:false},null,1,'exited'],[{digest:'other'},null,1,'failed'],
+      [{},'DESKTOP_CHANGED',1,'exited'],[{},'offline',2,'exited']]) {
+    const s=await simulatedSession(t,{verify:async()=>{if(code)throw Object.assign(Error(),{code})}})
+    s.exits[0](0,null,'endpoint')
+    s.edit(changes)
+    assert.equal(await s.settle(),status)
+    assert.equal(s.checks.length,count)
+    assert.equal(s.exits.length,1)
+  }
+})
+test('关闭时取消重连等待，在释放本轮会话前等候重连子进程清理',async t=>{
+  const busy=await simulatedSession(t,{delays:[60000]})
+  busy.exits[0](0,null,'endpoint')
+  busy.abort()
+  await busy.stop()
+  assert.equal(busy.checks.length,0)
+  const events=[]
+  let started
+  const ready=new Promise(resolve=>{started=resolve})
+  const s=await simulatedSession(t,{reload:({signal})=>new Promise((_,reject)=>{
+    signal.addEventListener('abort',()=>setImmediate(()=>{events.push('clean');reject(signal.reason)}))
+    started()
+  })})
+  s.exits[0](0,null,'endpoint')
+  await ready
+  await s.stop()
+  assert.deepEqual(events,['clean'])
+})
 test('客户端提前关闭时等候正在加载的插件清理，且不误报超时',async()=>{
   const live=new Map(),events=[],ac=new AbortController()
   const row={id:'one',kind:'sample',ready:true,enabled:true}
@@ -324,8 +414,17 @@ test('两个界面跨窗口同步改名、开关和运行后退出，未变化�
     assert.equal(renamed.mods[0].name,'新工具')
     const toggled=await api.toggle(id,false)
     assert.deepEqual(status(p,p.cat).mods,toggled.mods)
-    assert.equal(toggled.mods[0].running,true)
+    assert.equal(toggled.realtime,true)
+    assert.equal(toggled.mods[0].running,false)
     assert.equal(toggled.mods[0].enabled,false)
+    assert.equal(stops,1)
+    const oldExit=exit
+    await p.cat.toggle(id,true) // simulate previously confirmed approval
+    await api.toggle(id,true)
+    await new Promise(setImmediate)
+    assert.notEqual(exit,oldExit)
+    oldExit(2)
+    assert.equal(api.list().mods[0].running,true)
     exit(7)
     const {value:exited}=await refresh(toggled.stamp)
     assert.equal(exited.mods[0].statusText,'已退出')
@@ -336,9 +435,9 @@ test('两个界面跨窗口同步改名、开关和运行后退出，未变化�
     child.stdin.end()
     await task
   }
-  assert.equal(stops,1)
+  assert.equal(stops,2)
   assert.equal(fs.existsSync(p.lock),false)
-  assert.equal(status(p,p.cat).mods[0].state,'disabled')
+  assert.equal(status(p,p.cat).mods[0].state,'pending')
 })
 test('隔离环境只支持清单、指定开关、显示名和打开固定目录，响应不拼接为脚本',async t=>{
   const p=fixture(t)

@@ -1,6 +1,6 @@
 {
   "name": "codex-local-mod-manager",
-  "version": "0.4.0",
+  "version": "1.0.1",
   "private": true,
   "description": "Manage local EXE and JAR mods for Codex in the ChatGPT desktop app on Windows 11.",
   "engines": {
@@ -11,7 +11,7 @@
     "test:browser": "node test/renderer-smoke.cjs",
     "test:apps": "node test/sidecars-smoke.cjs",
     "package:windows": "powershell.exe -NoProfile -NonInteractive -File scripts/package.ps1",
-    "test:package": "node test/package-smoke.cjs dist/Codex-Plugin-Management-System-v0.4.0-win-x64.zip",
+    "test:package": "node test/package-smoke.cjs dist/Codex-Plugin-Management-System-v1.0.1-win-x64.zip",
     "check": "node manager.cjs check",
     "install:local": "node install.cjs",
     "restore": "node install.cjs --restore"

@@ -92,6 +92,108 @@ test("current status and next launch are independent, with serialized writes and
   assert.match(page.querySelector(".notice").textContent, /已保存/);
 });
 
+test("an active session can stop immediately, wait for exit and retry a rejected close", async t => {
+  const calls = [];
+  const live = row => ({...result({...mod, ...row}),realtime:true});
+  let current = live({});
+  const {get,shadow} = setup(t, {
+    list:async () => current,
+    toggle:async (id, enabled) => {
+      calls.push([id,enabled]);
+      if (calls.length === 2) return current;
+      return current = enabled ? live({}) : live({enabled:false,running:false,state:"stopping",statusText:"停用中"});
+    },
+  });
+  get(link).click();
+  await tick();
+  const find = s => shadow().querySelector(s);
+  assert.match(find(".hint").textContent,/无需重启/);
+  assert.equal(find(".head .end").textContent,"即时启停");
+  assert.equal(find(status).getAttribute("aria-label"),"即时启停 详细用量");
+  find(status).click();
+  await tick();
+  assert.equal(find(".status").textContent,"停用中");
+  assert.equal(find(status).disabled,true);
+  assert.equal(find(status).getAttribute("aria-checked"),"false");
+  current = live({enabled:false,error:"仍在运行，请再次关闭"});
+  find(".actions button").click();
+  await tick();
+  assert.equal(find(status).getAttribute("aria-checked"),"true");
+  assert.match(find(".error").textContent,/仍在运行/);
+  find(status).click();
+  await tick();
+  assert.match(find("[role=alert]").textContent,/仍在运行/);
+  current = live({enabled:false,running:false,state:"disabled",statusText:"已禁用"});
+  find(".actions button").click();
+  await tick();
+  find(status).click();
+  await tick();
+  assert.equal(find(".status").textContent,"运行中");
+  assert.doesNotMatch(find(".notice").textContent,/下次启动/);
+  assert.deepEqual(calls,[[mod.id,false],[mod.id,false],[mod.id,true]]);
+});
+
+test("manual scans compare stable IDs across edits, state polls and failed attempts", async t => {
+  let snapshot = [mod], next;
+  const another = {...mod,id:"second",name:"第二项"};
+  const {get,shadow,document:d} = setup(t, {
+    list:async () => {
+      if (!snapshot) throw Error("暂时不可用");
+      return {...result(...snapshot),realtime:true,stamp:"test"};
+    },
+  });
+  d.defaultView.setTimeout = fn => { next = fn; return 456; };
+  d.defaultView.clearTimeout = () => { next = undefined; };
+  get(link).click();
+  await tick();
+  const scan = async items => {
+    snapshot = items;
+    shadow().querySelector(".actions button").click();
+    await tick();
+    return shadow().querySelector(".notice").textContent;
+  };
+  assert.match(await scan([{...mod,name:"改名",entry:"新入口.exe"}]),/较上次没有插件增减/);
+  assert.match(shadow().querySelector(".copy").textContent,/新入口.exe/);
+  snapshot = [mod,another];
+  await next(); // A status refresh must not consume the manual scan delta.
+  assert.match(await scan(null),/暂时不可用/);
+  assert.match(await scan([mod,another]),/较上次新增了 1 个插件/);
+  assert.match(await scan([mod,{...another,id:"third"}]),/新增了 1 个插件、减少了 1 个插件/);
+  assert.match(await scan([]),/较上次减少了 2 个插件/);
+  assert.match(await scan([]),/较上次没有插件增减/);
+  assert.equal(shadow().querySelectorAll(status).length,0);
+});
+
+test("a removed but active plugin counts as removed and can still be stopped", async t => {
+  let mods = [{...mod,entry:"scripts/injector.mjs"}];
+  const {get,shadow} = setup(t, {
+    list:async () => ({...result(...mods),realtime:true}),
+    toggle:async (id,enabled) => {
+      assert.deepEqual([id,enabled],[mod.id,false]);
+      mods = [];
+      return {...result(),realtime:true};
+    }
+  });
+  get(link).click();
+  await tick();
+  const find = s => shadow().querySelector(s);
+  assert.match(find(".desc").textContent,/内嵌面板 · scripts/);
+  mods = [{...mod,detached:true,ready:false,enabled:false}];
+  find(".actions button").click();
+  await tick();
+  assert.match(find(".notice").textContent,/较上次减少了 1 个插件/);
+  assert.equal(find(".badge").textContent,"已移出目录");
+  assert.equal(find(".rename").disabled,true);
+  assert.equal(find(status).getAttribute("aria-checked"),"true");
+  find(status).click();
+  await tick();
+  assert.ok(find(".empty"));
+  assert.match(find(".notice").textContent,/已从运行列表移除/);
+  find(".actions button").click();
+  await tick();
+  assert.match(find(".notice").textContent,/较上次没有插件增减/);
+});
+
 test("folder name, program path and errors are text, cancellation is not reported as success", async t => {
   const exe = {id:"x", name:'<img src=x>', description:"<script>bad()</script>", entry:"<b>tool.exe</b>",
     kind:"exe", ready:true, enabled:false, isNew:true};
@@ -450,7 +552,7 @@ test("only local settings routes qualify, even after navigation is replaced", as
   assert.equal(get("[data-mod-settings-container]"),null);
 });
 
-test("offline preview applies the pending selection only after simulated restart", async t => {
+test("offline preview can start and stop a plugin without a restart", async t => {
   const dom = await JSDOM.fromFile(join(__dirname,"..","ui","preview.html"), {
     runScripts:"dangerously", resources:"usable",
   });
@@ -464,8 +566,8 @@ test("offline preview applies the pending selection only after simulated restart
   assert.equal(shadow().querySelectorAll(status).length, 3);
   shadow().querySelector(status).click();
   await tick();
-  assert.match(shadow().querySelector(".muted").textContent,/1 个运行中 · 下次启用 2 个/);
-  get("#restart").click();
+  assert.match(shadow().querySelector(".muted").textContent,/共 3 个插件 · 2 个运行中/);
+  shadow().querySelector(status).click();
   await tick();
-  assert.match(shadow().querySelector(".muted").textContent,/2 个运行中 · 下次启用 2 个/);
+  assert.match(shadow().querySelector(".muted").textContent,/共 3 个插件 · 1 个运行中/);
 });

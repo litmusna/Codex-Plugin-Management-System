@@ -1,85 +1,30 @@
 # Codex Plugin Management System
 
-This plugin manages the programs that start with Codex on Windows 11. It supports Windows executables (EXE files) and Java archives (JAR files).
+Start and stop local Windows programs from the Codex settings page. Launch Codex through the manager once, then switch individual mods on or off without restarting the desktop app. The manager saves your choices and shows which mods are running.
 
-The mod managers for *Slay the Spire* and *Escape from Duckov* inspired this plugin. You can rename a mod, see its current status, and choose which mods start with Codex.
+**[Download v1.0.1 for Windows 11 x64][download]** · [Release notes and SHA-256 checksum][release] · [中文使用说明](./README.zh-CN.md)
 
-**[Download v0.4.0 for Windows 11 x64][download]** · [Release notes and checksum][release] · [中文使用说明](./README.zh-CN.md)
+## Install or upgrade from 0.4.0
 
-## First use
+You need Windows 11 x64, the [ChatGPT desktop app with Codex](https://chatgpt.com/download/) signed in, and [Node.js 22 or later](https://nodejs.org/en/download). Setup uses Windows PowerShell 5.1 and the 64-bit .NET Framework compiler on your PC. You don't need to install npm packages.
 
-You need Windows 11 x64 and [Node.js 22 or later](https://nodejs.org/en/download). The installer uses Windows PowerShell 5.1 and the 64-bit .NET Framework compiler on your computer. You do not need to install npm packages.
+1. Save your work, exit ChatGPT from the system tray, and close the standalone manager. Upgrades require this one exit. Leave your existing mods and settings in place.
+2. Check the [SHA-256 checksum][release], extract the entire ZIP and run **Install.cmd** as your usual Windows user. If Windows blocks a script, verify the source and checksum first. If available, select **Unblock** in the ZIP's properties and extract again.
+3. Choose whether to configure the **open-source usage monitor**. The box is unchecked by default, leaving `Mods` empty on a fresh install. If you use the monitor from 0.4.0, check the box once to upgrade compatible copies for live shutdown. Your existing switch setting and data are preserved.
+4. Open **Codex（带插件）** (Codex with mods) from the desktop or Start menu. Press **Ctrl + Alt + M** or go to **Settings → Application → 插件管理** (Plugin Management).
 
-### Before installation
-
-1. Install the [ChatGPT desktop app with Codex](https://chatgpt.com/download/).
-2. Sign in to ChatGPT.
-3. Save your work.
-4. Exit ChatGPT from the Windows system tray.
-
-If ChatGPT does not exit, use Task Manager.
-
-1. In Task Manager, search for `chatgpt`.
-2. End only the remaining ChatGPT processes.
-3. Make sure the search shows no ChatGPT processes.
-
-### Install the manager
-
-1. Download the ZIP file with the [download link][download].
-2. Extract all files from the ZIP file.
-3. Open the folder that contains the extracted files.
-4. Run **Install.cmd**.
-
-The installer compiles the launcher on your computer. It adds two shortcuts to the desktop and the same two shortcuts to the Start menu.
-
-| Shortcut | Function |
-| --- | --- |
-| **Codex（带插件）** (Codex with mods) | Starts ChatGPT with the manager and the mods you enabled. |
-| **Codex 插件管理** (Codex Plugin Management) | Opens the manager in a separate window. |
-
-The original ChatGPT shortcut starts ChatGPT without the manager. If ChatGPT is already open without the manager, **Codex（带插件）** opens the separate window. Your current session stays open.
-
-### Add your first mod
-
-Use the manager only on a computer you trust. Mods run with the permissions of your Windows account.
-
-1. Open **Codex（带插件）**.
-2. In the ChatGPT window, use **Ctrl + Alt + M** to open the manager.
-3. Select **打开目录** (Open folder).
-4. In `%LOCALAPPDATA%\Codex\Mods`, create a folder for each mod.
-5. Copy the EXE file or runnable JAR file and its dependencies into that folder.
-
-You can also open the manager from **Settings → Application → 插件管理** (Plugin Management). This menu item is above **General**.
-
-The `Mods` folder is empty after the first installation. For JAR files, make sure `PATH` includes the folder that contains `javaw.exe`.
-
-### Enable the mod
-
-1. Select **重新扫描** (Rescan).
-2. Enable **下次启动** (Next launch) for the mod.
-3. Examine the file path and arguments in the confirmation window.
-4. If the file and arguments are correct, confirm your selection.
-
-### Start Codex with the mod
-
-1. Exit ChatGPT completely.
-2. Open **Codex（带插件）** again.
-3. Open the manager.
-4. Read **当前状态** (Current status) for the mod.
-
-You do not need to restart Windows.
+The second shortcut, **Codex 插件管理**, opens a standalone window. The original ChatGPT shortcut still works. If a regular ChatGPT session is already open, the manager leaves it running and opens the standalone window. Changes then apply at the next managed launch. Exit ChatGPT normally and use **Codex（带插件）** to switch mods live.
 
 ![Offline preview of the manager with sample mods](ui/preview.png)
 
-## Add mods
+## Add and control mods
 
-If a mod folder contains only one EXE or JAR file, the manager finds it automatically.
+1. Select **打开目录** (Open folder). Give each mod a folder containing its EXE or runnable JAR and dependencies. Single EXE and JAR files also work directly in `Mods`. JAR files require `javaw.exe` on `PATH`.
+2. Select **重新扫描** (Rescan). This reloads entries and settings, then compares the list with the last successful scan in this window. Additions and removals are counted separately, even if the total stays the same. Configuration edits still refresh when there are no additions or removals. The manager does not periodically scan `Mods`.
+3. Newly added standalone programs start disabled. Under **即时启停** (Live controls), turn on a trusted mod and review its path and arguments before confirming. Changes to the executable or arguments require another confirmation. Check **当前状态** (Current status) for the result.
+4. Turning a mod off requests shutdown immediately. If a standalone program fails to close, the manager asks before forcibly stopping the process it launched. Forcing a stop can lose unsaved work. You can also stop a running mod after moving it out of the folder.
 
-If the folder contains several programs, specify the program to start in `mod.json`. You can also use this file to specify a program in a subfolder or supply arguments.
-
-### Configuration example
-
-Create `mod.json` in the mod folder. This example starts `bin/Helper.exe` with the `--compact` argument.
+The manager detects a single EXE or JAR at the top level of a mod folder. For multiple programs, nested entries or custom arguments, create a UTF-8 `mod.json` in that folder. Use a relative path inside the folder and one string per argument.
 
 ```json
 {
@@ -89,49 +34,46 @@ Create `mod.json` in the mod folder. This example starts `bin/Helper.exe` with t
 }
 ```
 
-### Change a display name
+Right-click a mod name or select **重命名** (Rename) to change its display name. The folder stays in place. Select **恢复目录名** to use the folder name again.
 
-1. Right-click the mod name or select **重命名** (Rename).
-2. Enter the new display name.
-3. Select **保存** (Save).
+## Optional usage monitor and other formats
 
-To use the folder name again, select **恢复目录名** (Restore folder name).
+The ZIP includes [JiaYang-BUAA's Codex Desktop Usage Monitor Windows 3.3.8][monitor] under the [MIT license](vendor/usage-3.3.8/LICENSE) with [third-party notices](vendor/usage-3.3.8/NOTICE.md). A newly installed monitor starts enabled. Open a conversation and look for the usage bar near the composer. Switch it off and back on to verify the integration.
 
-### Third-party programs
+Setup checks `Mods` using the plugin ID, repository metadata and entry files, then verifies the actual contents. Renaming a folder or display label does not cause a second installation. Leave the box unchecked to keep existing copies untouched. With the box checked, setup applies these rules.
 
-The ZIP file contains the manager only. The mods in the preview are examples. The package does not include Closure (可露希尔) or Codex Desktop Usage Monitor (用量监视器).
+- Reuse a verified registration and keep its switch, label and data. If registration was lost, an exact match to the bundled build and expected data path can be registered again, initially disabled.
+- Move byte-identical, unregistered extra copies to `ModManager\backup` for recovery.
+- Stop and show the paths if copies differ, multiple copies are registered or verification fails. Back up the extra copies outside `Mods` and retry, or leave the option unchecked to update just the manager.
 
-EXE and JAR files run as separate programs. To add third-party features to the ChatGPT interface, you need an adapter and a compatible version of the program.
+The monitor reads local Codex session and quota data, stores usage history locally, and may contact the official quota service and a community forecast service. A fresh bundled installation stores data in `ModManager\state\usage`. Existing portable installations keep their data location.
 
-## Use and recovery
+EXE and JAR mods run as separate programs. Embedded features require a compatible adapter and program version. The ZIP includes a Closure (可露希尔) adapter. Supply the compatible program separately. Use the appropriate host to install marketplace plugins, Skills, MCP services, Codlet packages and Codex++ extensions.
 
-This is an independent project. The manager starts ChatGPT and uses a local debugging connection to access its interface. The manager does not change the official installation package. ChatGPT updates can affect the menu item or individual mods.
+## Configure mods with Codex
 
-### If Windows blocks a downloaded script
+Copy the entire [`skills/codex-mod-installer`](skills/codex-mod-installer/SKILL.md) folder from the ZIP to `%USERPROFILE%\.codex\skills\`. If you set `CODEX_HOME`, use its `skills` directory. The [standalone Skill repository](https://github.com/litmusna/codex-mod-installer) also provides a download. Try this request in a new session.
 
-1. Compare the SHA-256 checksum of the ZIP file with the value on the [release page][release].
-2. If the checksums match and you trust the source, open **Properties** for the ZIP file.
-3. If **Unblock** is available, select it before you extract the files.
+> Use $codex-mod-installer to inspect this package. Set bin/Helper.exe as the entry with --compact and leave it disabled.
 
-### If the app or a mod does not start
+## Location and recovery
 
-1. Open **Codex 插件管理**.
-2. Read the log at `%LOCALAPPDATA%\Codex\ModManager\state\manager.log`.
+Run the agent on the same Windows PC and under the same Windows user as the desktop app. These folders share a parent and stay in place when you change projects, ChatGPT accounts or `CODEX_HOME`.
 
-### Remove the shortcuts
+| Location | Contents |
+| --- | --- |
+| `%LOCALAPPDATA%\Codex\ModManager` | Launcher, manager, settings and logs |
+| `%LOCALAPPDATA%\Codex\Mods` | Local mods and their `mod.json` files |
 
-1. Exit ChatGPT completely.
-2. Run **restore.cmd**.
+This independent project verifies the current user's registered `OpenAI.Codex` desktop app and uses a local debugging connection to access the interface it launches. The official installation stays intact. Mods run with your Windows user permissions. App updates may affect embedded features. If only the desktop process can be verified, the manager opens the standalone window and runs only standalone programs.
 
-The script keeps your mods and settings.
+- For startup issues, check `%LOCALAPPDATA%\Codex\ModManager\state\manager.log`. Redact personal paths and sensitive information before sharing logs.
+- To remove the shortcuts, exit the app and manager and run **restore.cmd**. This keeps your settings and mods. To remove the manager as well, back up `state\settings.json` and usage data first, then remove only `%LOCALAPPDATA%\Codex\ModManager`.
 
-### Remove the manager
+## Test from source
 
-1. Save a backup copy of your settings.
-2. Exit ChatGPT completely.
-3. Close the manager.
-4. Delete only `%LOCALAPPDATA%\Codex\ModManager`.
+On Windows, run `npm ci` and `npm test`. Run `npm run test:browser` for the offline UI (Chrome or Edge required) and `npm run test:apps` for sample programs (JDK required). Run `npm run package:windows` to build the manager and Skill ZIPs, then `npm run test:package` to verify installation in isolation.
 
-[download]: https://github.com/litmusna/Codex-Plugin-Management-System/releases/download/v0.4.0/Codex-Plugin-Management-System-v0.4.0-win-x64.zip
-
-[release]: https://github.com/litmusna/Codex-Plugin-Management-System/releases/tag/v0.4.0
+[download]: https://github.com/litmusna/Codex-Plugin-Management-System/releases/download/v1.0.1/Codex-Plugin-Management-System-v1.0.1-win-x64.zip
+[release]: https://github.com/litmusna/Codex-Plugin-Management-System/releases/tag/v1.0.1
+[monitor]: https://github.com/JiaYang-BUAA/Codex-Desktop-Usage-Monitor-Windows/tree/v3.3.8

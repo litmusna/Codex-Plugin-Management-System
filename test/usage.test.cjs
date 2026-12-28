@@ -80,10 +80,52 @@ test('usage handshake and shutdown revoke only the session lease', async t => {
   assert.equal(exits, 1)
 })
 
+test('usage reports only confirmed connection loss and preserves a missing lease as a separate stop', async t => {
+  for (const [notice, expected] of [['5000','endpoint'],['180000','endpoint'],['1000',undefined],['none',undefined],['revoked','lease']]) {
+    const { start, session, child, lease } = inertLauncher(t, false)
+    const leaseRoot = scratch(t)
+    const logs = []
+    const service = await start({ ...session, leaseRoot, log: text => logs.push(text) })
+    assert.equal(path.dirname(lease()), leaseRoot)
+    const result = new Promise(resolve => service.onExit((...args) => resolve(args)))
+    child.stdout.write('private unrelated output\n')
+    child.stdout.write('prefix [usage-monitor] Codex endpoint unreachable for 5000 ms; exiting\n')
+    if (notice !== 'none') {
+      child.stdout.write('[usage-monitor] Codex end')
+      child.stdout.write('point unreachable for ' + (notice === 'revoked' ? '5000' : notice) + ' ms; exiting\r\n')
+    }
+    if (notice === 'revoked') fs.rmdirSync(lease())
+    child.emit('exit', 0, null)
+    assert.deepEqual(await result, [0,null,expected])
+    assert.equal(child.stdout.listenerCount('data'), 0)
+    assert.deepEqual(logs, [])
+    assert.equal(fs.existsSync(lease()), false)
+    await service.stop()
+  }
+})
+
 test('usage reports early exit without leaving a lease', async t => {
   const { start, session, lease } = inertLauncher(t, true)
   await assert.rejects(start(session), { code: 'MOD_EXITED', exitCode: 1 })
   assert.equal(fs.existsSync(lease()), false)
+})
+
+test('exit can precede the last line, or leave a pipe open without blocking shutdown', async t => {
+  t.mock.timers.enable({apis:['setTimeout']})
+  for (const lateLine of [true,false]) {
+    const {start, session, child, lease} = inertLauncher(t, false)
+    const service = await start(session)
+    const result = new Promise(resolve => service.onExit((...args) => resolve(args)))
+    child.emit('exit', 0, null)
+    if (lateLine) {
+      child.stdout.write('[usage-monitor] Codex endpoint unreachable for 5000 ms; exiting\n')
+      child.emit('close', 0, null)
+    } else t.mock.timers.tick(250)
+    assert.deepEqual(await result, [0,null,lateLine?'endpoint':undefined])
+    assert.equal(fs.existsSync(lease()), false)
+    child.stdout.emit('error', Error('late pipe error'))
+    await service.stop()
+  }
 })
 
 test('usage preserves launch errors separately from timeout and early exit', async t => {
@@ -135,15 +177,31 @@ test('usage cancellation gives an unresponsive child a shutdown grace period', a
 
 // Optional local regression test. No monitor code is executed, even when the
 // user's customized release is present. Only syntax parsers run on the copies.
-const source = process.env.USAGE_SOURCE
-test('3.3.8 migration is allowlisted, repeatable, relocatable and attach-only', {
-  skip: (!source || !fs.existsSync(path.join(source, '3.3.8/VERSION'))) && 'Optional USAGE_SOURCE not provided'
+const portable = process.env.USAGE_SOURCE
+const upstream = path.resolve(__dirname, '../vendor/usage-3.3.8')
+test('tampering with bundled usage files is rejected before writing a plugin',t=>{
+  const root=scratch(t)
+  const source=path.join(root,'vendor')
+  for (const file of fs.readdirSync(upstream,{recursive:true})) {
+    const original=path.join(upstream,file)
+    if (!fs.statSync(original).isFile()) continue
+    fs.mkdirSync(path.dirname(path.join(source,file)),{recursive:true})
+    fs.copyFileSync(original,path.join(source,file))
+  }
+  fs.appendFileSync(path.join(source,'assets/usage-inject.js'),'tampered')
+  const dest=path.join(root,'mod')
+  assert.throws(()=>prepareUsage({source,dest,dataDir:root}),/校验失败/)
+  assert.equal(fs.existsSync(dest),false)
+})
+for (const bundled of [true, false]) test((bundled ? 'bundled' : 'portable') + ' 3.3.8 migration is allowlisted, repeatable, relocatable and attach-only', {
+  skip: !bundled && (!portable || !fs.existsSync(path.join(portable, '3.3.8/VERSION'))) && 'Optional USAGE_SOURCE not provided'
 }, t => {
   const base = scratch(t)
   const dest = path.join(base, '用量面板')
-  const options = { source, dest }
+  const options = bundled ? {source:upstream,dest,dataDir:path.join(base,'state')} : {source:portable,dest}
+  if (bundled) fs.mkdirSync(options.dataDir)
   const copy = prepareUsage(options)
-  assert.equal(copy.dataDir, path.resolve(source, 'data'))
+  assert.equal(copy.dataDir, bundled ? options.dataDir : path.resolve(portable, 'data'))
   assert.deepEqual(prepareUsage(options), copy)
   assert.deepEqual(fs.readdirSync(dest).sort(), ['LICENSE','NOTICE.md','VERSION','assets','managed.json','scripts'].sort())
   const dir = path.join(base, '重命名后 [用量]')
@@ -154,7 +212,35 @@ test('3.3.8 migration is allowlisted, repeatable, relocatable and attach-only', 
   assert.doesNotMatch(watcher, /autoUpdater|createDesktopRecovery|promotePendingStartup|startMonitorReplacement|start-monitor\.ps1/)
   assert.match(watcher, /while \(!stopping && managedSessionAlive\(\)\)/)
   assert.match(watcher, /MANAGED_USAGE_ATTACHED/)
-  assert.match(watcher, /TARGET_ABSENCE_EXIT_MS = 5000/)
+  // Exercise our teardown only, without executing the downloaded monitor.
+  const owned = '__CODEX_USAGE_MONITOR_STATE__'
+  assert.ok(read('assets/usage-inject.js').includes('window[STATE_KEY] = {'))
+  const cleanup = watcher.match(/const clean = (.*);/)[1]
+  const clean = vm.runInNewContext(cleanup, {process:{pid:833}})
+  const window = { [owned]:{ managedPid:834, cleanup(){delete window[owned]} },
+    __CODEX_USAGE_MONITOR_BACKENDS__:{833:true,834:true},__CODEX_USAGE_MONITOR_CONFIGURATION__:{} }
+  vm.runInNewContext(clean, {window})
+  assert.equal(window[owned].managedPid,834)
+  assert.deepEqual(window.__CODEX_USAGE_MONITOR_BACKENDS__,{834:true})
+  assert.ok(window.__CODEX_USAGE_MONITOR_CONFIGURATION__)
+  window[owned].managedPid=833
+  assert.equal(vm.runInNewContext(clean, {window}),true)
+  assert.equal(window[owned],undefined)
+  assert.equal(window.__CODEX_USAGE_MONITOR_CONFIGURATION__,undefined)
+  for (const name of ['usage-client','injector','auto-resume','ui-settings']) {
+    const script = read('scripts/'+name+'.mjs')
+    assert.doesNotMatch(script,/LOCALAPPDATA, "CodexUsageMonitor"/)
+    assert.match(script,/path\.join\(process\.env\.CODEX_MOD_USAGE_DATA/)
+  }
+  // Exercise the generated predicate rather than testing only the constant.
+  const timeout = watcher.match(/const TARGET_ABSENCE_EXIT_MS = \d+;/)[0]
+  const loss = watcher.match(/function nextEndpointLoss\([\s\S]*?^}/m)[0]
+  const next = vm.runInNewContext(timeout + '\n' + loss + '\nnextEndpointLoss')
+  const first = next(null, false, 1000)
+  assert.equal(next(first.missingSince, false, 6000).shouldExit, false)
+  assert.equal(next(first.missingSince, false, 180999).shouldExit, false)
+  assert.equal(next(first.missingSince, true, 180999).missingSince, null)
+  assert.equal(next(first.missingSince, false, 181000).shouldExit, true)
   assert.match(watcher, /process\.env\.CODEX_MOD_USAGE_DATA/)
   // Exercise just the adapter's lease predicate against fake processes. A new
   // desktop on the previous port must never revive an old monitor.
@@ -208,6 +294,6 @@ test('3.3.8 migration is allowlisted, repeatable, relocatable and attach-only', 
   }
   const changed = path.join(dir, 'scripts/injector.mjs')
   fs.writeFileSync(changed, 'user changes')
-  assert.throws(() => prepareUsage({ source, dest: dir }), /未覆盖/)
+  assert.throws(() => prepareUsage({ ...options, dest: dir }), /未覆盖/)
   assert.equal(fs.readFileSync(changed, 'utf8'), 'user changes')
 })

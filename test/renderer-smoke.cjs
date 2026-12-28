@@ -41,15 +41,15 @@ async function verifyBridge(page) {
   await session.send("Runtime.addBinding", {name, executionContextId});
   const row = {id:"sample", folderName:"用量示例", name:"用量示例", running:false, enabled:false, ready:true, state:"disabled", statusText:"已禁用"};
   const calls = [], errors = [];
-  const list = () => ({root:"模拟目录", mods:[{...row}]});
+  const list = () => ({realtime:true, root:"模拟目录", mods:[{...row}]});
   const api = {
     list:async () => { calls.push("list"); return list(); },
     async toggle(id, enabled) {
       assert.equal(id,row.id);
       calls.push("toggle");
-      row.enabled = enabled;
-      row.state = enabled ? "pending" : "disabled";
-      row.statusText = enabled ? "待下次启动" : "已禁用";
+      row.running = row.enabled = enabled;
+      row.state = enabled ? "running" : "disabled";
+      row.statusText = enabled ? "运行中" : "已禁用";
       return list();
     },
     async rename(id, name) {
@@ -87,7 +87,7 @@ async function verifyBridge(page) {
   await toggle.click();
   await page.getByRole("switch",{checked:true}).waitFor();
   assert.equal(row.enabled,true);
-  assert.equal(await page.locator(".status").innerText(),"待下次启动");
+  assert.equal(await page.locator(".status").innerText(),"运行中");
   for (const theme of ["light","plum"]) {
     await page.evaluate(theme => document.documentElement.dataset.appearancePreset = theme, theme);
     const styles = await page.evaluate(() => {
@@ -125,7 +125,7 @@ async function verifyBridge(page) {
   await page.getByText(row.folderName,{exact:true}).waitFor();
   assert.equal(row.customName,null);
   await page.getByRole("button",{name:"重新扫描"}).click();
-  await page.getByText("扫描完成",{exact:true}).waitFor();
+  await page.getByText(/插件加载完成，较上次没有插件增减/).waitFor();
   await page.getByRole("button",{name:"打开目录"}).click();
   await page.locator('main[aria-busy="false"]').waitFor();
   assert.deepEqual(calls,["list","toggle","rename","rename","list","openFolder"]);
@@ -168,15 +168,24 @@ async function verifyPreview(page) {
   await page.getByRole("switch").first().waitFor();
   assert.equal(await page.getByRole("switch").count(),3);
   const summary = page.locator(".muted");
-  assert.match(await summary.innerText(),/1 个运行中 · 下次启用 1 个/);
+  assert.match(await summary.innerText(),/共 3 个插件 · 1 个运行中/);
   await page.evaluate(() => document.fonts.ready);
   await page.getByRole("heading",{name:"插件管理"}).click();
   const screenshot = path.join(ui,"preview.png");
   await page.screenshot({path:screenshot,animations:"disabled"});
   await page.getByRole("switch").first().click();
-  assert.match(await summary.innerText(),/1 个运行中 · 下次启用 2 个/);
-  await page.locator("#restart").click();
-  assert.match(await summary.innerText(),/2 个运行中 · 下次启用 2 个/);
+  assert.match(await summary.innerText(),/共 3 个插件 · 2 个运行中/);
+  await page.getByRole("switch").first().click();
+  assert.match(await summary.innerText(),/共 3 个插件 · 1 个运行中/);
+  const rescan = page.getByRole("button",{name:"重新扫描"});
+  await page.locator("#simulate").click();
+  assert.equal(await page.getByRole("switch").count(),3);
+  await rescan.click();
+  await page.getByText(/插件加载完成，较上次新增了 1 个插件/).waitFor();
+  assert.equal(await page.getByRole("switch").count(),4);
+  await page.locator("#simulate").click();
+  await rescan.click();
+  await page.getByText(/插件加载完成，较上次减少了 1 个插件/).waitFor();
   await page.locator("#scheme").selectOption("dark");
   assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme),"dark");
   await page.getByRole("button",{name:"打开目录"}).click();
@@ -194,7 +203,7 @@ async function verifyPreview(page) {
   await page.keyboard.press("Escape");
   assert.equal(await page.getByRole("textbox").count(),0);
   assert.equal(await page.getByRole("switch").count(),3);
-  console.log("PASS  Offline preview, simulated restart, dark theme, folder dialog, narrow layout");
+  console.log("PASS  Offline preview, live switches, scan changes, dark theme, folder dialog, narrow layout");
   console.log(screenshot);
 }
 

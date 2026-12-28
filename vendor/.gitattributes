@@ -1,0 +1,2 @@
+# Keep the pinned upstream release byte-for-byte, including PowerShell BOMs.
+usage-3.3.8/** -text !eol

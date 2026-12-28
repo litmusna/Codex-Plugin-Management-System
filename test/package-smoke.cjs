@@ -51,7 +51,9 @@ try {
   const installers=entries.filter(f=>path.basename(f).toLowerCase()==='install.cmd')
   assert.equal(installers.length,1,'Expected one Install.cmd')
   const root=path.dirname(path.join(dest,installers[0]))
-  for (const file of ['Install.cmd','install.cjs','README.md','windows/desktop.ps1','windows/shortcuts.ps1']) {
+  for (const file of ['Install.cmd','install.cjs','README.md','windows/desktop.ps1','windows/shortcuts.ps1',
+    'windows/InstallOptions.ps1','lib/runtime.cjs','lib/control.cjs','lib/usage-identity.cjs','vendor/usage-3.3.8/LICENSE',
+    'vendor/usage-3.3.8/NOTICE.md','skills/codex-mod-installer/SKILL.md','skills/codex-mod-installer/agents/openai.yaml']) {
     assert.ok(fs.lstatSync(path.join(root,file)).isFile(),file)
   }
   // Route every shortcut mode to the same isolated profile, even on reinstall.
@@ -94,6 +96,25 @@ try {
   assert.equal(panel.root,mods)
   assert.deepEqual(panel.rows,[])
   console.log('PASS  Offline standalone panel check')
+  run(process.execPath,[path.join(root,'install.cjs'),'--with-usage'],root)
+  const selected=JSON.parse(run(process.execPath,[path.join(home,'manager.cjs'),'list']))
+  assert.equal(selected.realtime,false)
+  assert.equal(selected.mods.length,1)
+  const [monitor]=selected.mods
+  assert.equal(monitor.kind,'usage')
+  assert.equal(monitor.ready,true)
+  assert.equal(monitor.enabled,true)
+  const cli=path.join(home,'manager.cjs')
+  assert.equal(JSON.parse(run(process.execPath,[cli,'toggle',monitor.id,'off'])).mods[0].enabled,false)
+  console.log('PASS  Offline opt-in monitor install and offline toggle')
+  fs.renameSync(path.join(mods,monitor.folderName),path.join(mods,'Renamed after install'))
+  run(process.execPath,[path.join(root,'install.cjs'),'--with-usage'],root)
+  const after=JSON.parse(run(process.execPath,[cli,'list'])).mods
+  assert.equal(after.length,1)
+  assert.equal(after[0].id,monitor.id)
+  assert.equal(after[0].enabled,false)
+  assert.equal(after[0].folderName,'Renamed after install')
+  console.log('PASS  Renamed monitor reused without changing its saved switch')
 } finally {
   const target=fs.realpathSync.native(sandbox)
   assert.equal(target,sandbox)

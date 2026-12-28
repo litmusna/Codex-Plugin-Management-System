@@ -6,11 +6,15 @@ const path = require('node:path')
 const { createHash } = require('node:crypto')
 const { spawn } = require('node:child_process')
 const { createInterface } = require('node:readline')
+const { usageId } = require('../lib/usage-identity.cjs')
 
 const version = '3.3.8'
 // Fingerprint of this PC's portable edition, including its local data-path edits.
 // Only the redistributable files below are ever opened during preparation.
 const release = '017cb587c28ff9c4d16275d6e3a9542a27a7e4f2fe14e52440c5148da99057a7'
+// JiaYang-BUAA/Codex-Desktop-Usage-Monitor-Windows v3.3.8, MIT.
+// https://github.com/JiaYang-BUAA/Codex-Desktop-Usage-Monitor-Windows/tree/e3537fff8479eb1aea39359774b36dfb2d575eeb
+const upstream = '71330f6681358ebbf1c79b080201bbf1596ce3bcfd5a51431d004af7008b84e4'
 const files = ['LICENSE','NOTICE.md','VERSION',
   'assets/usage-constants.js','assets/usage-i18n.js','assets/usage-inject.js','assets/usage-placement.js','assets/usage-history.js',
   'scripts/start-monitor.ps1','scripts/monitor-utils.ps1','scripts/configure-from-panel.ps1','scripts/configure-token-baseline.ps1','scripts/resolve-desktop-queue-cli.ps1',
@@ -93,7 +97,8 @@ function managedWatcher(text) {
     .replace(/^ +if \(result\?\.ok\) setTimeout\(\(\) => startMonitorReplacement.*$/m, '')
     .replace(/  let nextPendingCheckAt[\s\S]*?(?=  const publishUsage)/, '')
     .replace('await promotePendingStartup();', '')
-    .replace('const TARGET_ABSENCE_EXIT_MS = 180000;', 'const TARGET_ABSENCE_EXIT_MS = 5000;')
+    // Keep the upstream 180 s tolerance for a temporarily busy desktop.
+    // Revoking the lease still ends the watch independently of this timer.
     .replace('async function runWatch(options) {',
       'async function runWatch(options) {\n  if (!managedSessionAlive()) throw new Error("Session closed");')
     .replace('while (!stopping) {', 'while (!stopping && managedSessionAlive()) {')
@@ -104,6 +109,55 @@ function managedWatcher(text) {
     .replace('if (stopping || !activeIds.has(target.id))', 'if (stopping || !managedSessionAlive() || !activeIds.has(target.id))')
     .replace('await syncEntryThread(entry);', 'await syncEntryThread(entry);\n      console.log("MANAGED_USAGE_ATTACHED");')
     .replace('if (mode !== "watch") scheduleOneShotExit', 'scheduleOneShotExit')
+}
+
+// Evaluated only on the same page sockets used by this watcher. Another
+// monitor may have replaced our component in the meantime.
+function removeManagedPanel(pid) {
+  const state = window.__CODEX_USAGE_MONITOR_STATE__
+  if (state?.managedPid === pid) {
+    state.cleanup()
+    delete window.__CODEX_USAGE_MONITOR_PERSISTED_SETTINGS__
+    delete window.__CODEX_USAGE_MONITOR_CONFIGURATION__
+  }
+  if (window.__CODEX_USAGE_MONITOR_BACKEND__?.pid === pid) delete window.__CODEX_USAGE_MONITOR_BACKEND__
+  const backends = window.__CODEX_USAGE_MONITOR_BACKENDS__
+  if (backends && Object.hasOwn(backends,pid)) {
+    delete backends[pid]
+    if (!Object.keys(backends).length) delete window.__CODEX_USAGE_MONITOR_BACKENDS__
+  }
+  return window.__CODEX_USAGE_MONITOR_STATE__?.managedPid !== pid
+}
+function withManagedCleanup(watcher) {
+  // Stamp ownership in the same evaluation that installs the component.
+  // Revoke pending reloads before cleaning up observers and timers, without
+  // waiting for the first quota request to finish.
+  return watcher
+    .replace('const result = await session.evaluate(await readUsagePayload());', [
+      'const payload = await readUsagePayload();',
+      '  if (session.managedClosing || !managedSessionAlive()) return;',
+      '  const result = await session.evaluate(payload.replace("window[STATE_KEY] = {",',
+      '    "window[STATE_KEY] = { managedPid: " + process.pid + ","));'
+    ].join('\n'))
+    .replace('stopping = true;', [
+      'stopping = true;',
+      '    const clean = ' + JSON.stringify('(' + removeManagedPanel.toString() + ')(') + ' + process.pid + ")";',
+      '    const removed = await Promise.all([...sessions.values()].map(({session}) => {',
+      '      session.managedClosing = true;',
+      '      return session.evaluate(clean, 1600).catch(() => false);',
+      '    }));',
+      '    if (removed.includes(false)) console.log("MANAGED_USAGE_DETACH_FAILED");'
+    ].join('\n'))
+}
+
+// v0.4.0 shipped a five-second disconnect timeout. The later hotfix kept
+// upstream's 180 seconds. Accept only those two complete, unedited builds.
+function upgradeWatcher(bytes) {
+  const digest = createHash('sha256').update(bytes).digest('hex')
+  if (digest !== '2ab1da645c56699834e81d7ee642bffe18b1356001b5c591a0b25a99489e0b9d' &&
+      digest !== '2238123735eb1df950520a8c5831738cf88ddafc2240bafa6139dd3df3f68f08') return null
+  return withManagedCleanup(bytes.toString('utf8').replace(
+    'const TARGET_ABSENCE_EXIT_MS = 5000;', 'const TARGET_ABSENCE_EXIT_MS = 180000;'))
 }
 
 function adapt(file, text) {
@@ -119,18 +173,20 @@ function adapt(file, text) {
     case 'assets/usage-i18n.js':
       return text.replace('配置已安全保存，监视器正在重新加载…', '配置已保存，下次启动 Codex 时生效。')
         .replace('Saved securely. Reloading the monitor…', 'Saved. Restart Codex to apply.')
-    case 'scripts/injector.mjs': text = managedWatcher(text); break
+    case 'scripts/injector.mjs': text = withManagedCleanup(managedWatcher(text)); break
   }
   // Never embed the install or Mods path into a script.
-  return text.replace(/"[A-Za-z]:\/(?:[^"\/\r\n]+\/)*Codex Desktop Usage Monitor Windows\/data"/g,
+  return text.replace(/path\.join\((?:process\.env|environment)\.LOCALAPPDATA, "CodexUsageMonitor"/g,
+    'path.join(process.env.CODEX_MOD_USAGE_DATA')
+    .replace(/"[A-Za-z]:\/(?:[^"\/\r\n]+\/)*Codex Desktop Usage Monitor Windows\/data"/g,
     'process.env.CODEX_MOD_USAGE_DATA')
 }
 
-function prepareUsage({ source, dest }) {
+function usageContents({ source, dest, dataDir: installedData }) {
   const src = path.resolve(source)
   const dir = path.resolve(dest)
-  const dataDir = path.join(src, 'data')
-  const root = path.join(src, version)
+  const dataDir = installedData ? path.resolve(installedData) : path.join(src, 'data')
+  const root = installedData ? src : path.join(src, version)
   const relative = path.relative(src, dir)
   if (!relative || (!path.isAbsolute(relative) && !relative.startsWith('..' + path.sep))) {
     throw new Error('用量监视器的目标目录必须与原安装分开。')
@@ -145,9 +201,27 @@ function prepareUsage({ source, dest }) {
     digest.update(file + '\0').update(bytes).update('\0')
     contents.set(file, bytes)
   }
-  if (digest.digest('hex') !== release) throw new Error('用量监视器与本机已适配的 3.3.8 版本不一致。')
+  if (digest.digest('hex') !== (installedData ? upstream : release)) throw new Error('用量监视器 3.3.8 文件校验失败。请重新获取完整安装包。')
   for (const [file, bytes] of contents) contents.set(file, Buffer.from(adapt(file, bytes.toString('utf8'))))
-  contents.set('managed.json', Buffer.from(JSON.stringify({ version, dataDir }, null, 2) + '\n'))
+  contents.set('managed.json', Buffer.from(JSON.stringify({ pluginId:usageId, version, dataDir }, null, 2) + '\n'))
+  return { dir, dataDir, contents }
+}
+
+// If settings were lost, only an exact match to the complete bundled build
+// (including its expected local data path) can be registered again.
+function isBundledCopy(options) {
+  const { dir, contents } = usageContents(options)
+  for (const sub of ['', 'assets', 'scripts', 'scripts/usage']) directory(path.join(dir, sub))
+  const entries = fs.readdirSync(dir, { recursive:true, withFileTypes:true })
+  if (entries.length !== contents.size + 3) return false
+  for (const [file, bytes] of contents) {
+    if (!ordinaryFile(path.join(dir,file)).equals(bytes)) return false
+  }
+  return true
+}
+
+function prepareUsage(options) {
+  const { dir, dataDir, contents } = usageContents(options)
   for (const sub of ['', 'assets', 'scripts', 'scripts/usage']) {
     const folder = path.join(dir, sub)
     if (!fs.existsSync(folder)) fs.mkdirSync(folder, { recursive: true })
@@ -164,10 +238,10 @@ function prepareUsage({ source, dest }) {
 }
 
 // Host verifies the complete Mods directory digest before calling this adapter.
-// Only the handshake is accepted from stdout. Never copy usage records or child
-// diagnostics (which may contain provider data) into the manager's log.
+// Accept only the handshake and the exact endpoint-loss notice from stdout.
+// Other output may contain provider data and must never enter the manager log.
 function createAdapter(launch = spawn, systemRoot = process.env.SystemRoot) {
-  return async function startUsage({ dir, port, pid, log = () => {}, signal }) {
+  return async function startUsage({ dir, port, pid, log = () => {}, signal, leaseRoot = os.tmpdir() }) {
     if (!Number.isInteger(port) || port < 1024 || port > 65535 ||
         !Number.isInteger(pid) || pid < 1 || pid > 2147483647) {
       throw new Error('用量监视器需要本次启动的 Codex 进程号和本机端口。')
@@ -179,7 +253,10 @@ function createAdapter(launch = spawn, systemRoot = process.env.SystemRoot) {
     directory(meta.dataDir)
     const ps = path.join(systemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe')
     const script = path.join(dir, 'scripts/start-monitor.ps1')
-    const lease = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-mod-usage-'))
+    // The host supplies its own state directory. A temporary-file cleaner
+    // must not invalidate a live session by deleting an empty TEMP folder.
+    directory(leaseRoot)
+    const lease = fs.mkdtempSync(path.join(leaseRoot, 'codex-mod-usage-'))
     const releaseLease = () => {
       try { fs.rmdirSync(lease) } catch (error) {
         if (error.code !== 'ENOENT') log('用量监视器临时标记未清理。')
@@ -197,18 +274,30 @@ function createAdapter(launch = spawn, systemRoot = process.env.SystemRoot) {
       releaseLease()
       throw error
     }
-    let ended, stopping
+    let ended, stopping, endpointLost = false, detachFailed = false
     const closed = new Promise(resolve => {
+      let flushTimer
       const finish = result => {
         if (ended) return
+        clearTimeout(flushTimer)
+        if (!stopping && !signal?.aborted) {
+          if (!fs.existsSync(lease)) result.reason = 'lease'
+          else if (endpointLost) result.reason = 'endpoint'
+        }
         ended = result
         releaseLease()
         resolve(result)
       }
-      // An inherited stdout handle can outlive the process. Observe exit
-      // immediately and keep close as the fallback when no exit was emitted.
+      // Windows may deliver exit before the final line from the pipe. Wait
+      // briefly for close, but never depend on an inherited handle closing.
       const exited = (exitCode, signalCode) => finish({ exitCode, signalCode })
-      child.once('exit', exited)
+      child.once('exit', (code, sig) => {
+        if (ended) return
+        if (code !== 0 || sig || endpointLost || stopping || signal?.aborted || child.stdout.readableEnded) {
+          return exited(code, sig)
+        }
+        flushTimer = setTimeout(() => exited(code, sig), 200)
+      })
       child.once('close', exited)
       child.once('error', error => finish({ error }))
     })
@@ -226,7 +315,9 @@ function createAdapter(launch = spawn, systemRoot = process.env.SystemRoot) {
       if (!ended) {
         log('用量监视器未能按时退出，已撤回本次连接许可。')
         if (child.pid && child.exitCode == null && child.signalCode == null && !child.killed) child.kill()
+        return false
       }
+      if (detachFailed) log('用量监视器已退出，但未确认页面已清理。')
     }
     const stop = () => stopping ??= cleanup()
     try {
@@ -234,26 +325,34 @@ function createAdapter(launch = spawn, systemRoot = process.env.SystemRoot) {
       // launch and handshake. A process exit is distinct from a timeout.
       await new Promise((resolve, reject) => {
         const lines = createInterface({ input: child.stdout })
-        let settled = false
+        let settled = false, disposed = false
         const onAbort = () => done(signal.reason)
         const onLine = line => {
-          if (line.trim() === 'MANAGED_USAGE_ATTACHED') done()
+          const marker = line.trim()
+          if (marker === 'MANAGED_USAGE_ATTACHED') done()
+          else if (marker === 'MANAGED_USAGE_DETACH_FAILED') detachFailed = true
+          else if (/^\[usage-monitor\] Codex endpoint unreachable for (?:5000|180000) ms; exiting$/.test(marker)) endpointLost = true
+        }
+        function closeLines() {
+          if (disposed) return
+          disposed = true
+          child.stdout.on('error', () => {}) // The pipe can outlive the reader.
+          lines.off('line', onLine)
+          lines.close()
+          child.stdout.resume()
         }
         function done(error) {
           if (settled) return
           settled = true
           signal?.removeEventListener('abort', onAbort)
-          lines.off('line', onLine)
-          lines.off('error', done)
-          lines.close()
-          // Keep draining stdout without retaining or interpreting later output.
-          child.stdout.once('error', () => log('用量监视器输出流已断开。'))
-          child.stdout.resume()
-          if (error) reject(error)
+          if (error) { closeLines(); reject(error) }
           else resolve()
         }
-        closed.then(() => done())
-        lines.once('error', done)
+        closed.then(() => { closeLines(); done() })
+        lines.on('error', () => {
+          log('用量监视器输出流已断开。')
+          done(new Error('用量监视器输出流已断开。'))
+        })
         signal?.addEventListener('abort', onAbort, { once: true })
         lines.on('line', onLine)
         if (signal?.aborted) onAbort()
@@ -265,8 +364,8 @@ function createAdapter(launch = spawn, systemRoot = process.env.SystemRoot) {
       await stop().catch(() => log('用量监视器本次运行状态清理失败。'))
       throw error
     }
-    return { stop, onExit: callback => closed.then(({ exitCode, signalCode }) => callback(exitCode, signalCode)) }
+    return { stop, onExit: callback => closed.then(({ exitCode, signalCode, reason }) => callback(exitCode, signalCode, reason)) }
   }
 }
 
-module.exports = { prepareUsage, startUsage: createAdapter(), createAdapter }
+module.exports = { prepareUsage, startUsage: createAdapter(), createAdapter, upgradeWatcher, isBundledCopy }

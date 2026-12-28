@@ -41,6 +41,8 @@ $accent = Get-PanelColor '#1367CB'
 $muted = Get-PanelColor '#5A6575'
 $failed = Get-PanelColor '#AD322F'
 $green = Get-PanelColor '#10764C'
+$kindLabels = @{exe='独立 EXE'; jar='独立 JAR'; closure='桌宠与主题'; usage='内嵌面板'
+    codex='Codex 插件'; skill='技能'; mcp='MCP'; extension='其他扩展'}
 $form = [Windows.Forms.Form]::new()
 $form.Text = 'Codex 插件管理'
 $form.Font = [Drawing.Font]::new('Microsoft YaHei UI', 10)
@@ -84,7 +86,7 @@ $folder = New-PanelButton '打开 Mods' 666
 $folder.Enabled = $false
 $rescan = New-PanelButton '重新扫描' 788
 $mode = New-PanelLabel '' 64 26
-$tip = New-PanelLabel '关闭窗口不等于退出。若 ChatGPT 仍在系统托盘中，请右键单击图标并选择「退出」。' 91 25
+$tip = New-PanelLabel '' 91 25
 
 $grid = [Windows.Forms.DataGridView]::new()
 $formatErrors = [Collections.Generic.List[string]]::new()
@@ -168,7 +170,7 @@ $editor = @($renameLabel,$renameInput,$saveName,$resetName,$cancelName)
 foreach ($control in $editor) { $control.Visible = $false }
 $session = @{
     job=$null; handle=$null; id=''; desired=$false; root=''; busy=$false; editing=$null; renaming=$false; summary=''
-    loading=$false; observedStamp=''; requestStamp=''
+    observedStamp=''; requestStamp=''; realtime=$false; scannedIds=$null; scanning=$false
 }
 $timer = [Windows.Forms.Timer]::new()
 $timer.Interval = 100
@@ -185,15 +187,40 @@ function Get-PanelStateStamp {
 
 function Update-PanelIfChanged {
     if ($Check -or $session.busy -or $session.editing) { return }
-    if ($session.loading -or $session.observedStamp -ne (Get-PanelStateStamp)) {
+    if ($session.observedStamp -ne (Get-PanelStateStamp)) {
         Start-PanelRequest -background
     }
+}
+
+function Get-PanelScanSummary($mods) {
+    $previous = $session.scannedIds
+    $current = [Collections.Generic.HashSet[string]]::new()
+    $retained = 0
+    foreach ($mod in $mods) {
+        if ($mod.detached) { continue }
+        if ($current.Add($mod.id) -and $null -ne $previous -and $previous.Contains($mod.id)) { $retained++ }
+    }
+    $session.scannedIds = $current
+    if ($null -eq $previous) { return '' }
+    $changes = @()
+    if ($current.Count -gt $retained) { $changes += '新增了 ' + ($current.Count - $retained) + ' 个插件' }
+    if ($previous.Count -gt $retained) { $changes += '减少了 ' + ($previous.Count - $retained) + ' 个插件' }
+    if (!$changes.Count) { $changes += '没有插件增减' }
+    return '目录中的插件加载完成，较上次' + ($changes -join '、') + '。'
+}
+
+function Test-PanelSwitchOn($mod) {
+    return [bool]$mod.enabled -or ($session.realtime -and $mod.state -in 'running','loading')
+}
+
+function Test-PanelSwitchAvailable($mod) {
+    return $mod.state -ne 'stopping' -and ((!$mod.detached -and $mod.ready) -or ($session.realtime -and (Test-PanelSwitchOn $mod)))
 }
 
 function Open-PanelRename([int]$index) {
     if ($session.busy -or $session.editing -or $index -lt 0 -or $index -ge $grid.Rows.Count) { return }
     $mod = $grid.Rows[$index].Tag
-    if (!$mod.id) { return }
+    if (!$mod.id -or $mod.detached -or $mod.state -eq 'stopping') { return }
     $session.editing = $mod
     $grid.CurrentCell = $grid.Rows[$index].Cells['rename']
     $grid.Enabled = $false
@@ -241,17 +268,21 @@ function Save-PanelRename([bool]$reset) {
 function Show-PanelData($catalog) {
     $formatErrors.Clear()
     $session.root = [string]$catalog.root
+    $session.realtime = $catalog.realtime -eq $true
+    $grid.Columns['next'].HeaderText = if ($session.realtime) { '即时启停' } else { '下次启用' }
+    $tip.Text = if ($session.realtime) { '点击开关即可启停插件，无需重启 Codex。选择会自动保存。' }
+                else { '关闭窗口不等于退出。若 ChatGPT 仍在系统托盘中，请右键单击图标并选择「退出」。' }
     $pathLabel.Text = 'Mods 目录   ' + $session.root
     $folder.Enabled = $true
     $desktopLabel = if ($catalog.version) { 'Codex ' + $catalog.version } else { 'Codex' }
     if ($catalog.standaloneOnly) {
         $mode.Text = $desktopLabel + ' 的内嵌接口不可用。本次仅加载独立程序，原有插件开关已保留。'
         $mode.ForeColor = Get-PanelColor '#925707'
-    } elseif ($catalog.managed -and $catalog.connected) {
-        $mode.Text = '已连接带插件的 ' + $desktopLabel + '。点击最右列切换开关，自动保存，不影响当前会话。'
+    } elseif ($session.realtime) {
+        $mode.Text = '已连接带插件的 ' + $desktopLabel + '。点击最右列，或选中开关后按空格键。'
         $mode.ForeColor = $green
     } elseif ($catalog.managed) {
-        $mode.Text = $desktopLabel + ' 已启动，内嵌设置页尚未连接。在此处也可以更改下次启动的开关。'
+        $mode.Text = $desktopLabel + ' 已启动，当前仅能更改下次启动的开关。'
         $mode.ForeColor = $accent
     } else {
         $mode.Text = '如更新后自动打开了普通版，请完全退出 ChatGPT，再通过「Codex（带插件）」重新打开。'
@@ -264,6 +295,7 @@ function Show-PanelData($catalog) {
     $current = $null
     $grid.Rows.Clear()
     $count = 0
+    $detached = 0
     $selected = $null
     $loading = $false
     foreach ($mod in $catalog.mods) {
@@ -277,9 +309,20 @@ function Show-PanelData($catalog) {
         $row.Cells['rename'].ToolTipText = '更改显示名或恢复目录名'
         $parts = @()
         if ($mod.customName) { $parts += '原始名称  ' + $mod.folderName }
-        if ($mod.isNew) { $parts += '新发现' }
+        if ($mod.detached) {
+            $parts += '已移出目录'
+            $detached++
+        } elseif ($mod.isNew) { $parts += '新发现' }
+        if ($mod.detached -or $mod.state -eq 'stopping') {
+            $row.Cells['rename'].Value = '—'
+            $row.Cells['rename'].Style.ForeColor = $muted
+            $row.Cells['rename'].ToolTipText = $row.Cells['name'].ToolTipText = ''
+        }
         if ($mod.description) { $parts += [string]$mod.description }
-        if ($mod.entry) { $parts += [string]$mod.entry }
+        if ($mod.entry) {
+            $kind = $kindLabels[[string]$mod.kind]
+            $parts += if ($kind) { "$kind · " + $mod.entry } else { [string]$mod.entry }
+        }
         if ($mod.error) { $parts += [string]$mod.error }
         $row.Cells['details'].Value = $parts -join [Environment]::NewLine
         $row.Cells['details'].Style.ForeColor = $muted
@@ -290,22 +333,25 @@ function Show-PanelData($catalog) {
             $row.Cells['details'].Style.ForeColor = $failed
         } elseif ($mod.state -eq 'running') {
             $stateCell.Style.ForeColor = $green
-        } elseif ($mod.state -in 'pending','loading') {
+        } elseif ($mod.state -in 'pending','loading','stopping') {
             $stateCell.Style.ForeColor = $accent
-            if ($mod.state -eq 'loading') { $loading = $true }
+            if ($mod.state -in 'loading','stopping') { $loading = $true }
         } else {
             $stateCell.Style.ForeColor = $muted
         }
-        if ($mod.ready) {
-            $row.Cells['next'].Value = if ($mod.enabled) { '已开启' } else { '已关闭' }
-            $row.Cells['next'].Style.ForeColor = if ($mod.enabled) { $green } else { $muted }
-            $row.Cells['next'].Style.BackColor = if ($mod.enabled) { Get-PanelColor '#EBF8F1' } else { Get-PanelColor '#F5F7FB' }
-            $row.Cells['next'].ToolTipText = '单击或按空格键切换，下次启动生效'
-            if ($mod.enabled) { $count++ }
+        if (Test-PanelSwitchAvailable $mod) {
+            $on = Test-PanelSwitchOn $mod
+            $row.Cells['next'].Value = if ($session.realtime) { if ($on) { '停用' } else { '启用' } }
+                                       elseif ($on) { '已开启' } else { '已关闭' }
+            $row.Cells['next'].Style.ForeColor = if ($on) { $green } else { $muted }
+            $row.Cells['next'].Style.BackColor = if ($on) { Get-PanelColor '#EBF8F1' } else { Get-PanelColor '#F5F7FB' }
+            $row.Cells['next'].ToolTipText = if ($session.realtime) { '单击或按空格键即时启停并保存开关' }
+                                              else { '单击或按空格键切换，下次启动生效' }
         } else {
-            $row.Cells['next'].Value = '不可用'
+            $row.Cells['next'].Value = if ($mod.state -eq 'stopping') { '请稍候' } else { '不可用' }
             $row.Cells['next'].Style.ForeColor = $muted
         }
+        if (($session.realtime -and $mod.running) -or (!$session.realtime -and $mod.enabled)) { $count++ }
         foreach ($column in 'details','rename','status','next') {
             $row.Cells[$column].Style.SelectionForeColor = $row.Cells[$column].Style.ForeColor
         }
@@ -315,10 +361,16 @@ function Show-PanelData($catalog) {
     $grid.ClearSelection()
     if ($formatErrors.Count) { throw ($formatErrors -join ' / ') }
     $status.ForeColor = $muted
-    $status.Text = '共 ' + $grid.Rows.Count + ' 个插件    ·    下次启用 ' + $count + ' 个'
+    $totals = if ($session.realtime) { "$count 个运行中" } else { "下次启用 $count 个" }
+    $status.Text = '共 ' + $grid.Rows.Count + ' 个插件    ·    ' + $totals
+    if ($detached) { $status.Text += "    ·    $detached 个已移出目录" }
     if (!$grid.Rows.Count) { $status.Text = '尚未发现插件。请将插件文件夹、EXE 或 JAR 放入 Mods，再重新扫描。' }
     $session.summary = $status.Text
     if (!$session.id) {
+        if ($session.scanning) {
+            $delta = Get-PanelScanSummary $catalog.mods
+            if ($delta) { $status.Text = $delta + '    目录内共 ' + $session.scannedIds.Count + ' 个插件' }
+        }
         if ($current) { $grid.CurrentCell = $current.Cells[$currentColumn] }
         if ($previousTop -ge 0 -and $previousTop -lt $grid.Rows.Count) {
             $grid.FirstDisplayedScrollingRowIndex = $previousTop
@@ -330,13 +382,20 @@ function Show-PanelData($catalog) {
                 $status.Text = $(if ($selected.Tag.customName) { '已保存显示名。' } else { '已恢复目录名。' }) + '    ' + $status.Text
                 $status.ForeColor = $green
             } else { $status.Text = '找不到该插件，请重新扫描。' }
-        } elseif ($selected -and $selected.Tag.ready -and $selected.Tag.enabled -eq $session.desired) {
+        } elseif (!$selected -and !$session.desired) {
+            $status.Text = '已从运行列表移除。    ' + $status.Text
+        } elseif ($session.realtime -and !$session.desired -and $selected.Tag.state -eq 'running' -and !$selected.Tag.enabled) {
             $grid.CurrentCell = $selected.Cells['next']
-            $status.Text = '已保存，下次启动生效。    ' + $status.Text
+            $status.Text = '插件仍在运行。下次启动时将不再自动启用。'
+            $status.ForeColor = $failed
+        } elseif ($selected -and $selected.Tag.enabled -eq $session.desired) {
+            $grid.CurrentCell = $selected.Cells['next']
+            $message = if ($session.realtime) { '开关已保存。' } else { '已保存，下次启动生效。' }
+            $status.Text = $message + '    ' + $status.Text
             $status.ForeColor = $green
-        } else { $status.Text = '未更改启动设置。    ' + $status.Text }
+        } else { $status.Text = '未更改插件开关。    ' + $status.Text }
     }
-    $session.loading = $loading
+    $refresh.Interval = if ($loading) { 2000 } else { 5000 }
     $session.observedStamp = $session.requestStamp
     $refresh.Enabled = !$Check
 }
@@ -374,6 +433,7 @@ function Start-PanelRequest([string]$modId='', [bool]$requested=$false, [string]
     $session.id = $modId
     $session.desired = $requested
     $session.renaming = [bool]$nameArgument
+    $session.scanning = !$background -and !$modId
     $session.busy = $true
     # Capture before reading so a concurrent change during the scan triggers another refresh.
     if (!$Check) { $session.requestStamp = Get-PanelStateStamp }
@@ -398,7 +458,7 @@ function Start-PanelRequest([string]$modId='', [bool]$requested=$false, [string]
 function Switch-PanelRow([int]$index) {
     if ($index -lt 0 -or $index -ge $grid.Rows.Count -or $Check -or $session.editing) { return }
     $mod = $grid.Rows[$index].Tag
-    if ($mod.ready -and $mod.id) { Start-PanelRequest $mod.id (!$mod.enabled) }
+    if ($mod.id -and (Test-PanelSwitchAvailable $mod)) { Start-PanelRequest $mod.id (!(Test-PanelSwitchOn $mod)) }
 }
 
 try {
@@ -406,7 +466,7 @@ try {
         Start-PanelRequest
         $rows = @(foreach ($row in $grid.Rows) {
             foreach ($cell in $row.Cells) { [void]$cell.FormattedValue }
-            $canToggle = [bool]$row.Tag.ready
+            $canToggle = Test-PanelSwitchAvailable $row.Tag
             [ordered]@{
                 id = $row.Tag.id
                 name = $row.Cells['name'].Value

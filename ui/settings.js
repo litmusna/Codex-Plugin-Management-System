@@ -97,7 +97,8 @@ function installMods(api) {
     [role=switch][aria-checked=true]::before { background:var(--switch-thumb-color-checked,var(--color-token-on-accent,var(--switch-thumb-color,Canvas))) }
     .empty { text-align:center; padding:35px 18px }
     .empty p { margin-top:6px }
-    .notice { margin-top:12px; font-size:var(--small); overflow-wrap:anywhere; color:var(--sub) }
+    .notice { font-size:var(--small); overflow-wrap:anywhere; color:var(--sub) }
+    .notice:not(:empty) { margin-bottom:12px }
     .notice[role=alert] { color:var(--bad) }
     @container (max-width:38em) {
       .row { padding:12px; grid-template-columns:minmax(0,1fr) auto; gap:5px 10px }
@@ -270,14 +271,16 @@ function installMods(api) {
     header.append(current.title, close);
     const tools = el("div", "tools"), actions = el("div", "actions");
     const summary = el("span", "muted", "正在扫描…");
-    const refresh = button("重新扫描", () => request(() => api.list(), "扫描完成"), "rescan");
+    const kindLabels = {exe:"独立 EXE", jar:"独立 JAR", closure:"桌宠与主题", usage:"内嵌面板",
+      codex:"Codex 插件", skill:"技能", mcp:"MCP", extension:"其他扩展"};
+    const refresh = button("重新扫描", () => request(() => api.list(), scanSummary), "rescan");
     const folder = button("打开目录", () => request(() => api.openFolder(), "", false), "folder");
     actions.append(refresh, folder);
     tools.append(summary, actions);
     const table = el("div", "table"), path = el("div", "path"), notice = el("div", "notice");
+    const hint = el("p", "hint");
     notice.setAttribute("role", "status");
-    main.append(header, el("p", "hint", "开关会自动保存。彻底退出 Codex 再打开，新的选择就会生效。"),
-      tools, table, path, notice);
+    main.append(header, hint, tools, notice, table, path);
     scroll.append(main);
     shadow.append(el("style", "", css), scroll);
     if (panel) {
@@ -292,7 +295,22 @@ function installMods(api) {
     }
     close.focus({preventScroll:true});
 
-    let busy = false, editor, loading = false, revision = 0, stamp;
+    let busy = false, editor, loading = false, revision = 0, stamp, realtime, scannedIds;
+    // Only an explicit, successful scan advances this page's baseline. Status updates
+    // and edits can refresh the list without swallowing additions or removals.
+    function scanSummary({mods}) {
+      const currentIds = new Set(mods.filter(mod => !mod.detached).map(mod => mod.id));
+      const previous = scannedIds;
+      scannedIds = currentIds;
+      if (!previous) return "目录中的插件加载完成，共 " + currentIds.size + " 个插件。";
+      let retained = 0;
+      for (const id of currentIds) if (previous.has(id)) retained++;
+      const added = currentIds.size - retained, removed = previous.size - retained;
+      const changes = [];
+      if (added) changes.push("新增了 " + added + " 个插件");
+      if (removed) changes.push("减少了 " + removed + " 个插件");
+      return "目录中的插件加载完成，较上次" + (changes.join("、") || "没有插件增减") + "。";
+    }
     function schedulePoll() {
       clearTimeout(current.poll);
       if ((!loading && !stamp) || busy || editor || page !== current) return;
@@ -334,7 +352,7 @@ function installMods(api) {
       revision++;
       clearTimeout(current.poll);
       setBusy(true);
-      notice.textContent = "";
+      notice.textContent = message === scanSummary ? "正在扫描 Mods 目录…" : "";
       try {
         const data = await call();
         if (current !== page) return;
@@ -356,7 +374,7 @@ function installMods(api) {
       }
     }
     function edit(mod, row, trigger) {
-      if (busy || editor || current !== page) return;
+      if (busy || editor || current !== page || mod.detached || mod.state === "stopping") return;
       revision++;
       clearTimeout(current.poll);
       notice.textContent = "";
@@ -400,22 +418,43 @@ function installMods(api) {
       input.focus();
       input.select();
     }
-    function change(mod) {
-      if (mod.ready === false) return;
-      const enabled = !mod.enabled;
-      // The host confirms third-party EXE/JAR files outside of the renderer.
-      request(() => api.toggle(mod.id, enabled), data =>
-        data.mods.some(m => m.id === mod.id && m.enabled === enabled)
-          ? "已保存，下次启动生效。" : "未更改启动设置。");
+    function isOn(mod) {
+      return !!mod.enabled || (realtime && (mod.state === "running" || mod.state === "loading"));
     }
-    function render({mods, root, stamp: nextStamp}) {
+    function canToggle(mod) {
+      return mod.state !== "stopping" && ((!mod.detached && mod.ready !== false) || (realtime && isOn(mod)));
+    }
+    function change(mod) {
+      if (!canToggle(mod)) return;
+      const enabled = !isOn(mod);
+      // The host confirms third-party EXE/JAR files outside of the renderer.
+      request(() => api.toggle(mod.id, enabled), data => {
+        const updated = data.mods.find(m => m.id === mod.id);
+        if (!updated) return mod.detached && !enabled ? "已从运行列表移除。" : "找不到该插件，请重新扫描。";
+        if (updated.enabled !== enabled) return "未更改插件开关。";
+        if (!realtime) return "已保存，下次启动生效。";
+        if (!enabled && updated.state === "running") {
+          notice.setAttribute("role", "alert");
+          return "插件仍在运行。下次启动时将不再自动启用。";
+        }
+        return "开关已保存。";
+      });
+    }
+    function render({mods, root, stamp: nextStamp, realtime: connected}) {
       if (!Array.isArray(mods)) throw new Error("插件列表格式有误，请重新扫描。");
       stamp = nextStamp;
-      loading = mods.some(m => m.state === "loading");
+      realtime = connected === true;
+      hint.textContent = realtime
+        ? "点击开关即可启停插件，无需重启 Codex。选择会自动保存。"
+        : "当前只能保存开关。请完全退出 ChatGPT，再打开「Codex（带插件）」。";
+      loading = mods.some(m => m.state === "loading" || m.state === "stopping");
       editor = current.cancelEdit = null;
       const running = mods.filter(m => m.running).length;
       const selected = mods.filter(m => m.enabled).length;
-      summary.textContent = running + " 个运行中 · 下次启用 " + selected + " 个";
+      const detached = mods.filter(m => m.detached).length;
+      summary.textContent = realtime
+        ? "共 " + mods.length + " 个插件 · " + running + " 个运行中" + (detached ? " · " + detached + " 个已移出目录" : "")
+        : running + " 个运行中 · 下次启用 " + selected + " 个";
       path.textContent = root || "";
       table.replaceChildren();
       if (!mods.length) {
@@ -425,7 +464,7 @@ function installMods(api) {
         return;
       }
       const heading = el("div", "row head");
-      heading.append(el("span", "", "插件"), el("span", "middle", "重命名"), el("span", "middle", "当前状态"), el("span", "end", "下次启动"));
+      heading.append(el("span", "", "插件"), el("span", "middle", "重命名"), el("span", "middle", "当前状态"), el("span", "end", realtime ? "即时启停" : "下次启动"));
       table.append(heading);
       for (const mod of mods) {
         const row = el("div", "row"), identity = el("div", "identity"), copy = el("div", "copy");
@@ -438,17 +477,23 @@ function installMods(api) {
         rename.dataset.modId = mod.id;
         rename.dataset.action = "rename";
         rename.setAttribute("aria-label","重命名 " + mod.name);
-        name.title = (mod.customName ? "目录名为 " + mod.folderName + " · " : "") + "右键重命名";
+        if (mod.detached || mod.state === "stopping") {
+          rename.disabled = true;
+          rename.setAttribute("data-blocked", "");
+        } else {
+          name.title = (mod.customName ? "目录名为 " + mod.folderName + " · " : "") + "右键重命名";
+        }
         name.addEventListener("contextmenu", event => {
           event.preventDefault();
           event.stopPropagation();
           edit(mod, row, rename);
         });
-        if (mod.isNew) name.append(el("span", "badge", "新发现"));
+        if (mod.detached) name.append(el("span", "badge", "已移出目录"));
+        else if (mod.isNew) name.append(el("span", "badge", "新发现"));
         copy.append(name);
         if (mod.description) copy.append(el("div", "desc", mod.description));
-        if (mod.entry) copy.append(el("div", "desc", mod.entry));
-        const blocked = mod.ready === false;
+        if (mod.entry) copy.append(el("div", "desc", [kindLabels[mod.kind],mod.entry].filter(Boolean).join(" · ")));
+        const blocked = !canToggle(mod);
         if (mod.error) copy.append(el("div", "error", mod.error));
         identity.append(glyph, copy);
         const status = el("span", "status", mod.statusText || "状态未知");
@@ -458,15 +503,16 @@ function installMods(api) {
         toggle.type = "button";
         toggle.dataset.modId = mod.id;
         toggle.setAttribute("role", "switch");
-        toggle.setAttribute("aria-label", "下次启动启用 " + mod.name);
-        toggle.setAttribute("aria-checked", String(!!mod.enabled));
+        toggle.setAttribute("aria-label", (realtime ? "即时启停 " : "下次启动启用 ") + mod.name);
+        toggle.setAttribute("aria-checked", String(isOn(mod)));
+        toggle.disabled = blocked;
         if (blocked) toggle.setAttribute("data-blocked", "");
         toggle.addEventListener("click", () => change(mod));
         row.append(identity, rename, status, toggle);
         table.append(row);
       }
     }
-    request(() => api.list(), "");
+    request(() => api.list(), data => { scanSummary(data); return ""; });
   }
 
   // Match native settings navigation only. Chat messages can contain identical words.

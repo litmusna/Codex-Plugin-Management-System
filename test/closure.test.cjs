@@ -76,8 +76,9 @@ function fixture(t, { busy = false, owner = 73, ready = true, url, wait = async 
   }
   const adapter = createAdapter({ expected, request, launch, wait })
   const prepare = () => adapter.prepareClosure({ source, dest })
-  const start = signal => adapter.startClosure({ dir: dest, pid: 73, port: 3377, signal })
-  return { ...adapter, prepare, start, config, helper, source, dest, app, profile, runtime, children,
+  const messages = []
+  const start = signal => adapter.startClosure({ dir: dest, pid: 73, port: 3377, signal, log: msg => messages.push(msg) })
+  return { ...adapter, prepare, start, config, helper, source, dest, app, profile, runtime, children, messages,
     write, asJSON, petPrefs, session }
 }
 
@@ -119,10 +120,70 @@ test('只启动接入助手与桌宠，原进程、偏好和会话不受影响',
   helper.emit('exit')
   assert.equal(exits, 1)
   await Promise.all([managed.stop(), managed.stop()])
+  assert.deepEqual(f.messages.slice(1), ['可露希尔桌宠先退出，退出码 11'])
   assert.ok(f.children.every(child => child.killed))
   assert.deepEqual(f.asJSON(f.session(f.runtime)), { running: false })
   assert.deepEqual(f.asJSON(f.session(f.app)), { running: false, note: 'keep' })
   assert.equal(f.asJSON(f.petPrefs(f.app)).settings.codexLinked, false)
+})
+
+test('主题助手先收到终止信号时只记录该信号，保留退出回调参数', async t => {
+  const f = fixture(t)
+  f.prepare()
+  const service = await f.start()
+  const [helper, pet] = f.children
+  const exits = []
+  service.onExit((...args) => exits.push(args))
+  helper.signalCode = 'SIGTERM'
+  helper.emit('exit', null, helper.signalCode)
+  pet.emit('exit', 1, null)
+  await service.stop()
+  assert.deepEqual(exits, [[null, 'SIGTERM']])
+  assert.deepEqual(f.messages.slice(1), ['可露希尔主题助手先退出，信号 SIGTERM'])
+})
+
+test('诊断日志不输出未知的终止信号内容', async t => {
+  const f = fixture(t)
+  f.prepare()
+  const service = await f.start()
+  service.onExit(() => {})
+  f.children[0].emit('exit', null, 'SIGPRIVATE')
+  await service.stop()
+  assert.deepEqual(f.messages.slice(1), ['可露希尔主题助手先退出，原因未知'])
+})
+
+test('就绪轮询间隔内先后退出时，日志按事件顺序记录首个退出进程', async t => {
+  const f = fixture(t, { ready: false, wait: async ms => {
+    if (ms !== 250) return
+    for (const child of f.children) {
+      child.exitCode = 0
+      child.emit('exit', 0, null)
+    }
+  } })
+  f.prepare()
+  await assert.rejects(f.start, { code: 'MOD_EXITED', exitCode: 0 })
+  assert.deepEqual(f.messages, ['可露希尔主题助手先退出，退出码 0'])
+})
+
+test('主动关闭时不将清理产生的退出事件记为故障', async t => {
+  const f = fixture(t)
+  f.prepare()
+  const service = await f.start()
+  service.onExit(() => assert.fail('主动关闭不应触发退出回调'))
+  await service.stop()
+  for (const child of f.children) child.emit('exit', 1, null)
+  assert.deepEqual(f.messages.slice(1), [])
+})
+
+test('会话文件损坏不影响停止自有进程，其他会话保持不变', async t => {
+  const f = fixture(t)
+  f.prepare()
+  const service = await f.start()
+  f.write(f.session(f.runtime),'{')
+  assert.notEqual(await service.stop(),false)
+  assert.ok(f.children.every(child=>child.killed))
+  assert.match(f.messages.at(-1),/未清理/)
+  assert.equal(f.asJSON(f.session(f.app)).note,'keep')
 })
 
 test('桌面已经退出时不再接入', async t => {
@@ -184,6 +245,7 @@ test('就绪前子进程退出时保留原因且收回其余进程', async t => 
   } })
   f.prepare()
   await assert.rejects(f.start, { code: 'MOD_EXITED', exitCode: 12 })
+  assert.deepEqual(f.messages, ['可露希尔桌宠先退出，退出码 12'])
   assert.equal(f.children[0].killed, true)
   assert.equal(f.children[1].killed, false)
 })

@@ -76,7 +76,7 @@
         <option value="light">浅色</option>
         <option value="dark">深色</option>
       </select>
-      <button id="restart" type="button">模拟退出并重开</button>
+      <button id="simulate" type="button">模拟添加插件</button>
     </div>
   </header>
   <div class="shell">
@@ -94,7 +94,7 @@
       <div class="general">
         <h1>常规</h1>
         <p>这是离线演示中的原生设置占位页。选择「插件管理」或按 Ctrl + Alt + M 返回。</p>
-        <p>试着切换一个插件，再点「模拟退出并重开」。重新打开后，「当前状态」会反映刚才保存的选择。</p>
+        <p>在插件管理里切换开关可立即查看状态。也可以模拟添加或移除插件，再点「重新扫描」查看变化。</p>
       </div>
       </div>
     </div>
@@ -108,28 +108,30 @@
   <script src="./settings.js"></script>
   <script>
     const mods = [
-      {id:"closure", folderName:"可露希尔", entry:"closure.exe", ready:true, enabled:false, running:false},
-      {id:"usage", folderName:"Codex 详细用量", entry:"scripts/injector.mjs", ready:true, enabled:true, running:true},
-      {id:"timer", folderName:"专注计时器", entry:"FocusTimer.exe", ready:true, enabled:false, running:false, isNew:true}
+      {id:"closure", kind:"closure", folderName:"可露希尔", entry:"closure.exe", ready:true, enabled:false, running:false},
+      {id:"usage", kind:"usage", folderName:"Codex 详细用量", entry:"scripts/injector.mjs", ready:true, enabled:true, running:true},
+      {id:"timer", kind:"exe", folderName:"专注计时器", entry:"FocusTimer.exe", ready:true, enabled:false, running:false, isNew:true}
     ];
-    const state = () => ({root:"D:\\Mods（模拟目录）", mods:mods.map(m => ({
+    const state = () => ({realtime:true, root:"%LOCALAPPDATA%\\Codex\\Mods（模拟目录）", mods:mods.map(m => ({
       ...m, name:m.customName || m.folderName,
-      state:m.running ? "running" : m.enabled ? "pending" : "disabled",
-      statusText:m.running ? "运行中" : m.enabled ? "待下次启动" : "已禁用"
+      state:m.running ? "running" : "disabled",
+      statusText:m.running ? "运行中" : "已禁用"
     }))});
     const api = {
       list:async () => state(),
       async rename(id, name) {
-        mods.find(m => m.id === id).customName = name || null;
+        const mod = mods.find(m => m.id === id);
+        if (!mod) throw Error("模拟插件已移除，请重新扫描。");
+        mod.customName = name || null;
         return state();
       },
       async toggle(id, enabled) {
         const mod = mods.find(m => m.id === id);
-        if (enabled && mod.isNew &&
-            !window.confirm("离线预览\n模拟允许下次启动 " + mod.entry + "？此处不会实际运行程序。")) return state();
-        mod.enabled = enabled;
+        if (!mod || (enabled && mod.isNew &&
+            !window.confirm("离线预览\n模拟启动 " + mod.entry + "？此处不会实际运行程序。"))) return state();
+        mod.running = mod.enabled = enabled;
         mod.isNew = false;
-        document.getElementById("message").textContent = "模拟设置已保存。点「模拟退出并重开」查看变化。";
+        document.getElementById("message").textContent = "已模拟" + (enabled ? "启用" : "停用") + "插件。刷新即可重置。";
         return state();
       },
       async openFolder() {
@@ -147,10 +149,13 @@
       document.querySelector("[data-mod-settings-link]").click();
     }
     document.getElementById("scheme").onchange = e => document.documentElement.style.colorScheme = e.target.value;
-    document.getElementById("restart").onclick = () => {
-      for (const m of mods) m.running = m.enabled;
-      openSettings();
-      document.getElementById("message").textContent = "已模拟重开，目前有 " + mods.filter(m => m.running).length + " 个插件运行。";
+    document.getElementById("simulate").onclick = event => {
+      const found = mods.findIndex(m => m.id === "sample");
+      if (found < 0) mods.push({id:"sample",kind:"jar",folderName:"笔记工具",entry:"Notes.jar",
+        ready:true,enabled:false,running:false,isNew:true});
+      else mods.splice(found, 1);
+      event.target.textContent = found < 0 ? "模拟移除插件" : "模拟添加插件";
+      document.getElementById("message").textContent = "模拟目录已改变。点「重新扫描」查看变化。";
     };
     openSettings();
   </script>

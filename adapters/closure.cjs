@@ -184,23 +184,49 @@ function createAdapter({ expected = release, launch = spawn, request = fetch, wa
       codexLinked: true, themeEnabled: true, startAtLogin: false }
     const codexHome = read(config).codexHome || process.env.CODEX_HOME || path.join(os.homedir(), '.codex')
     let pet, assistant, stopping
+    // Observe both children before the readiness poll. Only the first exit
+    // is diagnostic, since cleanup can terminate the other child itself.
+    let reportExit = true
+    function monitorExit(child, role) {
+      const report = (code, exitSignal) => {
+        if (!reportExit || signal?.aborted) return
+        reportExit = false
+        let reason = '原因未知'
+        if (Number.isInteger(code)) reason = '退出码 ' + code
+        else if (typeof exitSignal === 'string' && Object.hasOwn(os.constants.signals, exitSignal)) {
+          reason = '信号 ' + exitSignal
+        }
+        log('可露希尔' + role + '先退出，' + reason)
+      }
+      if (running(child)) child.once('exit', report)
+      else report(child.exitCode, child.signalCode)
+    }
     async function cleanup() {
+      reportExit = false
       // Only use child handles from this launch. Never kill by name, PID file or port.
       if (running(pet)) pet.kill()
       if (running(assistant)) {
         try {
           save(control, { stop: browser })
           for (let i = 0; i < 20 && running(assistant); i++) await wait(200)
+        } catch {
+          log('主题助手未能正常关闭，将结束本次助手进程。')
         } finally {
           if (running(assistant)) assistant.kill()
         }
       }
-      if (readIfPresent(session)?.browser === browser) {
-        save(session, { running: false })
-        fs.rmSync(control, { force: true })
-      }
+      try {
+        if (readIfPresent(session)?.browser === browser) {
+          save(session, { running: false })
+          fs.rmSync(control, { force: true })
+        }
+      } catch { log('可露希尔会话标记未清理，请检查插件运行目录。') }
+      if (running(assistant) || running(pet)) return false
     }
-    const stop = () => stopping ??= cleanup()
+    const stop = () => stopping ??= cleanup().then(done=>{
+      if(done===false) stopping=undefined
+      return done
+    },error=>{stopping=undefined;throw error})
     try {
       save(petProfile, { settings })
       fs.rmSync(control, { force: true })
@@ -208,9 +234,11 @@ function createAdapter({ expected = release, launch = spawn, request = fetch, wa
       save(session, { running: true, browser, executable, port, profile, codexHome, startup: 'attached' })
       assistant = await childProcess(launch, process.execPath, [path.join(helper, 'attach.cjs'),
         '--port', String(port), '--browser', browser, '--state', state, '--control', control], { cwd: helper }, log, signal)
+      monitorExit(assistant, '主题助手')
       signal?.throwIfAborted()
       // Bypass Closure's restart supervisor so the owned process is the actual pet.
       pet = await childProcess(launch, exe, ['--worker'], { cwd: dir, env: { ...process.env, LOCALAPPDATA: local } }, log, signal)
+      monitorExit(pet, '桌宠')
       // The host owns the startup deadline. Poll only for this adapter's
       // readiness handshake and for an early exit of an owned process.
       for (;;) {
